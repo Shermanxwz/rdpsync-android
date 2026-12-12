@@ -303,45 +303,52 @@ internal fun SshProfilesScreen(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            val inset = if (compact) 16.dp else 24.dp
+            val gap = if (compact) 12.dp else 16.dp
+            val hostCount = listings.size
+            val loading = !ready || (busy && !syncing)
+            // The IME can resize the viewport during a save. Keep the header at one stable slot
+            // and the busy indicator outside the lazy list so existing rows never shift for a spinner.
             LazyColumn(
                 modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().testTag("ssh_profiles_list"),
-                contentPadding = PaddingValues(if (compact) 16.dp else 24.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+                contentPadding = PaddingValues(inset),
+                verticalArrangement = Arrangement.spacedBy(gap),
             ) {
-                if (search) {
-                    item {
-                        OutlinedTextField(value = query, onValueChange = { query = it.take(128) },
-                            modifier = Modifier.fillMaxWidth().testTag("ssh_host_search"),
-                            label = { Text(stringResource(R.string.ssh_hosts_search)) }, singleLine = true,
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        )
-                    }
-                    if (groups.isNotEmpty()) item {
-                        SshHostFilters(stringResource(R.string.ssh_hosts_filter_group), groups, selectedGroup) { selectedGroup = it }
-                    }
-                    if (tags.isNotEmpty()) item {
-                        SshHostFilters(stringResource(R.string.ssh_hosts_filter_tag), tags, selectedTag) { selectedTag = it }
-                    }
-                } else if (listings.isNotEmpty()) item {
-                    Text(stringResource(if (reorder) R.string.reorder_hint else R.string.profiles_count, listings.size),
-                        style = MaterialTheme.typography.bodyMedium, color = if (reorder) colors.primary else colors.onSurfaceVariant)
-                }
-                if (!ready || (busy && !syncing)) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (ready && visibleHosts.isEmpty()) item {
-                    Card(colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
-                        shape = MaterialTheme.shapes.large) {
-                        Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            ProductIcon(Icons.Default.Terminal)
-                            Text(stringResource(if (listings.isEmpty()) R.string.ssh_hosts_empty else R.string.ssh_hosts_no_matches),
-                                style = MaterialTheme.typography.titleMedium)
-                            if (listings.isEmpty()) Button(
-                                onClick = ::addHost, enabled = canAdd,
-                                modifier = Modifier.heightIn(min = 56.dp).fillMaxWidth().testTag("ssh_add_host"),
-                            ) { Text(stringResource(R.string.ssh_hosts_add)) }
+                item(key = "ssh-controls", contentType = "controls") {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        if (search) {
+                            OutlinedTextField(value = query, onValueChange = { query = it.take(128) },
+                                modifier = Modifier.fillMaxWidth().testTag("ssh_host_search"),
+                                label = { Text(stringResource(R.string.ssh_hosts_search)) }, singleLine = true,
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            )
+                            if (groups.isNotEmpty()) {
+                                SshHostFilters(stringResource(R.string.ssh_hosts_filter_group), groups, selectedGroup) { selectedGroup = it }
+                            }
+                            if (tags.isNotEmpty()) {
+                                SshHostFilters(stringResource(R.string.ssh_hosts_filter_tag), tags, selectedTag) { selectedTag = it }
+                            }
+                        } else if (hostCount > 0) {
+                            Text(stringResource(if (reorder) R.string.reorder_hint else R.string.profiles_count, hostCount),
+                                style = MaterialTheme.typography.bodyMedium, color = if (reorder) colors.primary else colors.onSurfaceVariant)
+                        }
+                        if (ready && visibleHosts.isEmpty()) {
+                            Card(colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
+                                shape = MaterialTheme.shapes.large) {
+                                Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                                    ProductIcon(Icons.Default.Terminal)
+                                    Text(stringResource(if (hostCount == 0) R.string.ssh_hosts_empty else R.string.ssh_hosts_no_matches),
+                                        style = MaterialTheme.typography.titleMedium)
+                                    if (hostCount == 0) Button(
+                                        onClick = ::addHost, enabled = canAdd,
+                                        modifier = Modifier.heightIn(min = 56.dp).fillMaxWidth().testTag("ssh_add_host"),
+                                    ) { Text(stringResource(R.string.ssh_hosts_add)) }
+                                }
+                            }
                         }
                     }
                 }
-                itemsIndexed(visibleHosts, key = { _, host -> host.id }) { index, host ->
+                itemsIndexed(visibleHosts, key = { _, host -> host.id }, contentType = { _, _ -> "host" }) { index, host ->
                     fun move(to: Int) {
                         if (to !in visibleHosts.indices || !reorder) return
                         updateHosts { expected -> repo.update(expected) { it.moveRow(host.id, to) } }
@@ -383,6 +390,7 @@ internal fun SshProfilesScreen(
                     )
                 }
             }
+            if (loading) LinearProgressIndicator(Modifier.widthIn(max = 840.dp).fillMaxWidth())
         }
     }
 
@@ -630,7 +638,8 @@ private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (
                     supportingText = { Text(stringResource(if (tooLong) R.string.ssh_dav_too_long else R.string.ssh_dav_edit_hint)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.testTag("ssh_host_password"))
-                OutlinedTextField(group, { group = it.take(128) }, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_group)) })
+                OutlinedTextField(group, { group = it.take(128) }, singleLine = true,
+                    label = { Text(stringResource(R.string.ssh_hosts_group)) }, modifier = Modifier.testTag("ssh_host_group"))
                 OutlinedTextField(tags, { tags = it.take(2100) }, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_tags)) })
                 if (source != null) Text(stringResource(R.string.ssh_hosts_edit_endpoint_help))
             }

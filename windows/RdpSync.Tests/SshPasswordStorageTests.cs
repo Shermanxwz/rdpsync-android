@@ -48,6 +48,31 @@ public sealed class SshPasswordStorageTests
     }
 
     [TestMethod]
+    public async Task PendingPasswordChangedOrClearedDuringFirstLoginStaysChangedOrCleared()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var pin = SshHostFingerprint.Calculate(new byte[] { 15 });
+            var row = Row();
+            var local = SshProfileSyncCoordinator.LocalOnly(dir.FullName);
+            var rows = new[] { row };
+            local.ReplaceLocalMetadata(rows, passwordId: row.Id, newPassword: Guid.NewGuid().ToString());
+            var store = new SshDeviceCredentials(dir.FullName, local.Scope, row);
+            using var first = store.Load(pin);
+            var replacement = Guid.NewGuid().ToString();
+            local.ReplaceLocalMetadata(rows, rows, row.Id, replacement);
+            await first.AuthenticateAsync(pin, () => Task.FromResult(true), CancellationToken.None);
+            using var updated = store.Load(pin);
+            Assert.IsTrue(updated.Password == replacement);
+            store.Forget();
+            await updated.AuthenticateAsync(pin, () => Task.FromResult(true), CancellationToken.None);
+            Assert.IsFalse(store.Exists);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task SavedLoginRebindsAfterAnApprovedChangeButCannotResurrectDeletedCredentials()
     {
         var dir = Directory.CreateTempSubdirectory();

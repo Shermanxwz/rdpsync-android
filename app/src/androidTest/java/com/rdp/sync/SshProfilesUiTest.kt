@@ -94,8 +94,20 @@ class SshProfilesUiTest {
         compose.waitUntil(10_000) { names() == listOf(name, other) }
         val id = UUID.fromString(store.list().single { it.name == other }.id)
         val credentials = LocalSshCredentialStore(compose.activity.applicationContext)
-        val login = credentials.load(id) as SshAuth.Password
-        try { check(login.bytes.decodeToString() == password) } finally { login.bytes.fill(0) }
+        fun checkStoredPassword() {
+            val login = credentials.load(id) as SshAuth.Password
+            try { check(login.bytes.decodeToString() == password) } finally { login.bytes.fill(0) }
+        }
+        checkStoredPassword()
+        // Exercise another save while the keyboard is visible. The host rows must stay usable
+        // as the editor closes, and a blank login field must preserve the saved password.
+        menuForOther()
+        compose.onNodeWithText(label(R.string.ssh_hosts_edit)).performClick()
+        compose.onNodeWithTag("ssh_host_group").performScrollTo().performTextInput("Lab")
+        compose.onNodeWithTag("ssh_save_host").performClick()
+        compose.waitUntil(10_000) { store.list().singleOrNull { it.name == other }?.group == "Lab" }
+        compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText("Lab"))
+        checkStoredPassword()
         compose.onNodeWithContentDescription(label(R.string.reorder_devices)).performClick()
         fun move(labelId: Int) {
             compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText(other))

@@ -10,7 +10,7 @@ using _1RM.Service.Sync;
 namespace _1RM.Service.Ssh;
 
 internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCredentials? rememberOnSuccess = null,
-    Action<string, string>? rememberCardPassword = null, Action<SshLogin, string>? rebindSaved = null) : IDisposable
+    Action<string, string>? rememberCardPassword = null, Action<SshLogin, string, bool>? bindStoredLogin = null) : IDisposable
 {
     internal string Password { get; } = password;
     internal byte[]? Key { get; } = key;
@@ -25,7 +25,7 @@ internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCre
             ct.ThrowIfCancellationRequested();
             if (Key == null && rememberCardPassword != null) rememberCardPassword(Password, pin);
             else if (rememberOnSuccess != null) rememberOnSuccess.Save(this, pin);
-            else if (changedKey) rebindSaved?.Invoke(this, pin);
+            else bindStoredLogin?.Invoke(this, pin, changedKey);
             return result;
         }
         catch
@@ -176,12 +176,13 @@ internal sealed class SshDeviceCredentials
             if (password.Length > 4096) throw new InvalidDataException();
             if (pending && (size == 0 || size + 4 != plain.Length)) throw new InvalidDataException();
             return new SshLogin(password, size + 4 == plain.Length ? null : plain[(4 + size)..],
-                rememberOnSuccess: pending ? this : null,
-                rebindSaved: (value, newPin) =>
+                bindStoredLogin: (value, newPin, changedKey) =>
                 {
+                    if (!pending && !changedKey) return;
                     lock (WriteLock)
                     {
-                        // Do not resurrect a login cleared or edited while the user reviewed the change.
+                        // Saving from the editor, WebDAV and clearing credentials can race with either
+                        // first-use approval or a key change. Bind only the login that actually succeeded.
                         if (Capture() is { } current && current.AsSpan().SequenceEqual(bytes)) Save(value, newPin);
                     }
                 });
