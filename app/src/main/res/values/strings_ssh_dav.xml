@@ -8,7 +8,8 @@
     <string name="ssh_dav_no_etag">The WebDAV server provided no strong ETag. No update was attempted.</string>
     <string name="ssh_dav_uncertain">The remote write may have completed but could not be verified. Check WebDAV before retrying.</string>
     <string name="ssh_dav_failed">Could not sync SSH hosts. Check your WebDAV settings.</string>
-    <string name="ssh_dav_passwords">Include SSH passwords · rdpsync_ssh_devices.json</string>
+    <string name="ssh_dav_password_file">SSH profiles and passwords · rdpsync_ssh_devices.json</string>
+    <string name="ssh_dav_passwords">Include SSH passwords</string>
     <string name="ssh_dav_password_warning">Anyone who can read this WebDAV file can see the login passwords.</string>
     <string name="ssh_dav_merge">Prefer local entries and fill missing passwords from WebDAV.</string>
     <string name="ssh_dav_upload">Replace the selected file with the local list.</string>

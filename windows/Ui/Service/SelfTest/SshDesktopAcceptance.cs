@@ -19,7 +19,7 @@ namespace _1RM.Service.SelfTest;
 internal static class SshDesktopAcceptance
 {
     internal static async Task<JObject> RunAsync(Window terminal, WebView2SshTerminalRenderer renderer,
-        CancellationToken cancellation)
+        Action<Window, bool> captureReview, CancellationToken cancellation)
     {
         const string host = "127.0.0.1";
         var pin = Environment.GetEnvironmentVariable("RDPSYNC_FIXTURE_PIN");
@@ -58,6 +58,7 @@ internal static class SshDesktopAcceptance
                         review.DialogResult = false;
                         return;
                     }
+                    captureReview(review, previous != null);
                     clicked = true;
                     accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 };

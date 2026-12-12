@@ -175,6 +175,7 @@ class ProductUiInstrumentedTest {
                                             }
                                             "webdav", "webdav_busy" -> WebDavSettingsDialog("https://example.test/dav/", "example", "", false, resultMessage = if (webDavCompletion.longValue > 0) label(R.string.status_connected) else null, onDismiss = {}, onSave = { _, _, _ -> webDavSaves++ }, onTest = { _, _, _ -> webDavTests++ }, isTesting = screen.value == "webdav_busy", completionId = webDavCompletion.longValue)
                                             "sync" -> SyncModeDialog(SyncDirection.UPLOAD, {}, {})
+                                            "ssh_sync" -> ProfileSyncDialog(SyncDirection.MERGE, true, {}, {})
                                             "trust", "changed" -> CertificateTrustDialog(if (screen.value == "trust") firstTrust else changedTrust, false, "", {}, { approved++ })
                                         }
                                     }
@@ -206,7 +207,7 @@ class ProductUiInstrumentedTest {
                     "drive_unknown" -> R.string.drive_status_unknown
                     "webdav" -> R.string.webdav_title
                     "webdav_busy" -> R.string.testing_connection
-                    "sync" -> R.string.sync_file_title
+                    "sync", "ssh_sync" -> R.string.sync_file_title
                     "trust" -> R.string.certificate_confirm
                     "changed" -> R.string.certificate_changed
                     else -> null
@@ -326,6 +327,18 @@ class ProductUiInstrumentedTest {
             compose.onNodeWithText(label(R.string.sync_legacy)).performScrollTo().performClick()
             compose.onNodeWithText(label(R.string.sync_plaintext_confirm)).assertIsDisplayed()
             screenshot("$prefix-plaintext-warning")
+            show("ssh_sync", capture = false)
+            compose.onNodeWithText(label(R.string.ssh_dav_profile_info)).assertExists()
+            compose.onNodeWithText(label(R.string.ssh_dav_password_file)).assertDoesNotExist()
+            val includeLogin = compose.onNodeWithText(label(R.string.ssh_dav_passwords))
+            includeLogin.performScrollTo().performClick()
+            compose.onNodeWithText(label(R.string.ssh_dav_profile_info)).assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.ssh_dav_password_file)).assertExists()
+            compose.onNodeWithText(label(R.string.ssh_dav_password_warning)).assertExists()
+            compose.onNodeWithText(label(R.string.sync_plaintext_confirm)).assertIsDisplayed()
+            includeLogin.performScrollTo().performClick()
+            compose.onNodeWithText(label(R.string.ssh_dav_profile_info)).assertExists()
+            compose.onNodeWithText(label(R.string.ssh_dav_password_warning)).assertDoesNotExist()
             show("trust")
             compose.onNodeWithText(label(R.string.fingerprint_save)).assertIsNotEnabled()
             compose.onNodeWithText(label(R.string.fingerprint_verified)).performScrollTo().performClick()

@@ -585,7 +585,7 @@
                                FontSize="11.5"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource RsTextSecondaryBrush}"
-                               Text="本机使用 Windows DPAPI 保存 WebDAV 密码。更改地址或用户名后请重新输入。默认同步不含密码的 rdpsync_profiles.json。" />
+                               Text="RDP 和 SSH 分开同步。SSH 密码请在“SSH 主机”中勾选“含密码”。WebDAV 密码在本机加密保存，更改地址或用户名后请重新输入。" />
 
                     <!-- Connection Test / Validation Notice -->
                     <Border Margin="0,12,0,0"

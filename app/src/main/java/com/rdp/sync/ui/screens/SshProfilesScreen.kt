@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.FilterChip
@@ -625,7 +626,8 @@ private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (
         tagList.size <= 32 && tagList.all { it.length <= 64 }
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        modifier = Modifier.imePadding(),
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn, decorFitsSystemWindows = false),
         title = { Text(stringResource(if (source == null) R.string.ssh_hosts_add else R.string.ssh_hosts_edit)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -742,7 +744,8 @@ private fun CredentialEditor(
         AlertDialog(
             onDismissRequest = { dismiss() },
             title = { Text(stringResource(R.string.ssh_hosts_credentials)) },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            modifier = Modifier.imePadding(),
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn, decorFitsSystemWindows = false),
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(target.name)

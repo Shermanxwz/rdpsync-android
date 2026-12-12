@@ -168,7 +168,10 @@ jobs:
             "02-home-cards-dark.png",
             "03-reorder-mode-dark.png",
             "04-home-cards-light.png",
-            "05-rdp-tabwindow-live.png"
+            "05-rdp-tabwindow-live.png",
+            "07-ssh-profile-editor.png",
+            "08-ssh-first-use.png",
+            "09-ssh-key-change.png"
           )) {
             $p = Join-Path $reportDir $png
             if (-not (Test-Path $p)) { throw "Missing screenshot: $png" }
@@ -190,6 +193,9 @@ jobs:
             ${{ runner.temp }}/rdpsync-e2e-report/03-reorder-mode-dark.png
             ${{ runner.temp }}/rdpsync-e2e-report/04-home-cards-light.png
             ${{ runner.temp }}/rdpsync-e2e-report/05-rdp-tabwindow-live.png
+            ${{ runner.temp }}/rdpsync-e2e-report/07-ssh-profile-editor.png
+            ${{ runner.temp }}/rdpsync-e2e-report/08-ssh-first-use.png
+            ${{ runner.temp }}/rdpsync-e2e-report/09-ssh-key-change.png
           if-no-files-found: warn
       - name: Upload Windows portable release zip
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

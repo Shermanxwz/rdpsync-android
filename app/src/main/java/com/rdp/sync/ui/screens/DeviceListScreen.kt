@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.rdp.sync.R
 import com.rdp.sync.data.Device
 import com.rdp.sync.manager.SyncDirection
@@ -196,6 +197,7 @@ internal fun WebDavSettingsDialog(initialUrl: String, initialUsername: String, i
         if (isTesting || completionId != submittedAtCompletion) submitted = false
     }
     AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.CloudSync, null) },
+        modifier = Modifier.imePadding(), properties = DialogProperties(decorFitsSystemWindows = false),
         title = { Text(stringResource(R.string.webdav_title)) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(stringResource(R.string.webdav_subtitle))
@@ -340,7 +342,11 @@ internal fun ProfileSyncDialog(
     val download = direction == SyncDirection.DOWNLOAD
     AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.CloudSync, null) }, title = { Text(stringResource(R.string.sync_file_title)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(if (ssh) R.string.ssh_dav_profile_info else R.string.sync_profile_info))
+            Text(stringResource(when {
+                !ssh -> R.string.sync_profile_info
+                includePasswords -> R.string.ssh_dav_password_file
+                else -> R.string.ssh_dav_profile_info
+            }))
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(includePasswords, role = Role.Checkbox, onValueChange = { includePasswords = it }),
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(includePasswords, onCheckedChange = null)
@@ -351,7 +357,7 @@ internal fun ProfileSyncDialog(
                 ssh -> R.string.ssh_dav_password_warning
                 download -> R.string.sync_legacy_download
                 else -> R.string.sync_legacy_warning
-            }), error = !ssh || !download)
+            }), error = !ssh)
             val info = when {
                 !ssh -> R.string.sync_merge_info
                 direction == SyncDirection.UPLOAD -> R.string.ssh_dav_upload

@@ -313,6 +313,8 @@ namespace _1RM.Service.SelfTest
                     Ensure(profiles.Hosts.Items.Count == 1 && profiles.TerminalButton.IsEnabled &&
                         profiles.SftpButton.IsEnabled && profiles.Address.IsReadOnly,
                         "SSH profile creation must enable the native actions and freeze the identity.");
+                    await WaitUiSettledAsync(150);
+                    CaptureWindowPng(profiles, Path.Combine(fullReportDir, "07-ssh-profile-editor.png"));
                     profiles.HostName.Text = "Uncommitted draft";
                     Ensure(!profiles.SyncButton.IsEnabled && !profiles.IncludePasswords.IsEnabled &&
                         !profiles.Search.IsEnabled && !profiles.Hosts.IsEnabled && !profiles.ScopeButton.IsEnabled &&
@@ -354,7 +356,9 @@ namespace _1RM.Service.SelfTest
                         if (Environment.GetEnvironmentVariable("RDPSYNC_FIXTURE_PORT") != null)
                         {
                             report["stage"] = "live-ssh-terminal";
-                            steps.Add(await SshDesktopAcceptance.RunAsync(terminal, renderer, cts.Token));
+                            steps.Add(await SshDesktopAcceptance.RunAsync(terminal, renderer,
+                                (dialog, changed) => CaptureWindowPng(dialog, Path.Combine(fullReportDir,
+                                    changed ? "09-ssh-key-change.png" : "08-ssh-first-use.png")), cts.Token));
                         }
                     }
                     finally { terminal.Close(); }
