@@ -121,7 +121,8 @@ if not is_debug_apk:
         signer_fingerprints = re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$", certs_out)
         assert [fp.lower() for fp in signer_fingerprints] == [EXPECTED_OFFICIAL_CERT_SHA256], \
             "Release APK certificate SHA-256 mismatch"
-        for scheme in (1, 2, 3):
+        # minSdk is 26 (>= 24), so apksigner verify checks APK Signature Scheme v2/v3 and reports v1 as false.
+        for scheme in (2, 3):
             assert re.search(rf"(?m)^Verified using v{scheme} scheme .*: true\s*$", certs_out), \
                 f"Required APK signing scheme v{scheme} did not verify"
 
