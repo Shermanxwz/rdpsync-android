@@ -64,7 +64,14 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="ScopeButton" Content="切换到 WebDAV" Click="SwitchScope"/>
                 <Button x:Name="CopyButton" Content="导入本机主机" Click="ImportLocal"/>
-                <Button x:Name="SyncButton" Style="{StaticResource Accent}" Content="同步资料" Click="Sync"/>
+                <ComboBox x:Name="SyncMode" SelectedIndex="0" Margin="0,0,6,0" Padding="8,6"
+                          MinWidth="160" VerticalContentAlignment="Center" AutomationProperties.Name="SSH 同步方式">
+                    <ComboBoxItem Content="仅资料 · 双向合并"/>
+                    <ComboBoxItem Content="含密码 · 双向合并"/>
+                    <ComboBoxItem Content="含密码 · 上传覆盖"/>
+                    <ComboBoxItem Content="含密码 · 下载更新"/>
+                </ComboBox>
+                <Button x:Name="SyncButton" Style="{StaticResource Accent}" Content="同步" Click="Sync"/>
             </StackPanel>
             <StackPanel>
                 <TextBlock Text="SSH 主机" FontSize="24" FontWeight="SemiBold"/>
@@ -74,7 +81,7 @@
         </DockPanel>
         <Border Grid.Row="1" Background="{DynamicResource RsPrimaryContainerBrush}" CornerRadius="8" Margin="0,16">
             <TextBlock Foreground="{DynamicResource RsOnPrimaryContainerBrush}" Padding="13,9" TextWrapping="Wrap" FontSize="13"
-                       Text="WebDAV 仅同步主机资料和排序。登录凭据与主机指纹保存在本机，每台设备分别核验。"/>
+                       Text="WebDAV 默认只同步资料。选择“含密码”会使用独立的明文文件。私钥、私钥口令和指纹信任记录仅保存在本机。"/>
         </Border>
         <Grid Grid.Row="2" x:Name="Workspace">
             <Grid.ColumnDefinitions><ColumnDefinition Width="43*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="57*"/></Grid.ColumnDefinitions>
@@ -161,6 +168,10 @@
                                 <TextBox x:Name="GroupInput" MaxLength="128" AutomationProperties.Name="分组"/>
                             </StackPanel>
                         </Grid>
+                        <TextBlock x:Name="PasswordHint" Text="登录密码（选填）" Style="{StaticResource Hint}"/>
+                        <PasswordBox x:Name="LoginPassword" MinHeight="33" Padding="8,5"
+                                     Background="{DynamicResource RsSurfaceHighBrush}" Foreground="{DynamicResource RsTextPrimaryBrush}"
+                                     BorderBrush="{DynamicResource RsBorderBrush}" AutomationProperties.Name="SSH 登录密码"/>
                         <TextBlock Text="标签（用逗号分隔）" Style="{StaticResource Hint}"/>
                         <TextBox x:Name="Tags" MaxLength="2200" AutomationProperties.Name="标签"/>
                         <TextBlock x:Name="IdentityHint" Style="{StaticResource Hint}" Margin="0,10,0,14"/>

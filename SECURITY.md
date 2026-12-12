@@ -10,7 +10,7 @@ The Windows client uses the installed RDP ActiveX control. Confirm unexpected ce
 
 SSH host fingerprints are device-local. Compare the SHA-256 value with a trusted administrator or the server console. Reject a changed key until the replacement is confirmed independently. The built-in SSH path checks the key before using saved login material. Windows protects credentials with DPAPI for the current account. Android uses Android Keystore. Both depend on the security of the signed-in device.
 
-The SSH profile file has a strict metadata schema. Sync uses a separate resource and conditional writes, independent of the two RDP files. Review the destination first. The server can read profile metadata. Passwords, private keys and trust state must stay outside this file.
+SSH defaults to `rdpsync_ssh_profiles.json`, which only accepts host metadata. Enabling password sync selects `rdpsync_ssh_devices.json`. **It stores plaintext SSH login passwords.** Check the HTTPS destination and the account before confirming. Grant file and backup access only to people who may use those logins. Private keys, passphrases and trusted host fingerprints remain local. Switching modes leaves the previous file intact. See [SSH sync behavior](docs/SSH_SYNC_PROTOCOL.md) for overwrite, deletion and conflict handling.
 
 ## Android RDP server identity
 

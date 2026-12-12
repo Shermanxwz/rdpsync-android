@@ -14,7 +14,7 @@ using _1RM.Service.Sync;
 
 namespace _1RM.Service.Ssh;
 
-/// <summary>Conditional transport for the SSH metadata-only document. Merge policy belongs to its caller.</summary>
+/// <summary>Conditional transport for separate SSH metadata and opt-in password documents. Merge policy belongs to its caller.</summary>
 internal sealed class SshProfileDav
 {
     internal const string FileName = SshProfileCodec.FileName;
@@ -35,6 +35,9 @@ internal sealed class SshProfileDav
 
     private readonly Uri _target;
     internal string Destination => _target.AbsoluteUri;
+    private readonly Uri _deviceTarget;
+    private readonly object _deviceScope = new();
+    internal string PasswordDestination => _deviceTarget.AbsoluteUri;
     private readonly string _accountName;
     private readonly AuthenticationHeaderValue _authorization;
     private readonly HttpClient _client;
@@ -42,18 +45,21 @@ internal sealed class SshProfileDav
 
     internal sealed class Snapshot
     {
-        internal Snapshot(object scope, bool exists, IReadOnlyList<SshProfileWire> profiles, string? tag)
+        internal Snapshot(object scope, bool exists, IReadOnlyList<SshProfileWire> profiles, string? tag,
+            IReadOnlyDictionary<string, string>? passwords = null)
         {
             _scope = scope;
             Exists = exists;
             Profiles = Array.AsReadOnly(profiles.ToArray());
             Tag = tag;
+            Passwords = passwords ?? new Dictionary<string, string>();
         }
 
         private readonly object _scope;
         internal bool BelongsTo(object scope) => ReferenceEquals(_scope, scope);
         internal bool Exists { get; }
         internal IReadOnlyList<SshProfileWire> Profiles { get; }
+        internal IReadOnlyDictionary<string, string> Passwords { get; }
         internal bool CanUpdate => !Exists || Tag is not null;
         internal string? Tag { get; }
     }
@@ -71,7 +77,10 @@ internal sealed class SshProfileDav
         var cleanUrl = WebDavSyncService.NormalizeCollectionUrl(baseUrl);
         if (cleanUrl.EndsWith("/" + FileName + "/", StringComparison.Ordinal))
             cleanUrl = WebDavSyncService.NormalizeCollectionUrl(cleanUrl[..^(FileName.Length + 1)]);
+        else if (cleanUrl.EndsWith("/" + SshDeviceDocument.FileName + "/", StringComparison.Ordinal))
+            cleanUrl = WebDavSyncService.NormalizeCollectionUrl(cleanUrl[..^(SshDeviceDocument.FileName.Length + 1)]);
         _target = new Uri(cleanUrl + FileName, UriKind.Absolute);
+        _deviceTarget = new Uri(cleanUrl + SshDeviceDocument.FileName, UriKind.Absolute);
         _accountName = username;
         var credential = Encoding.UTF8.GetBytes($"{username}:{password}");
         try
@@ -94,57 +103,73 @@ internal sealed class SshProfileDav
             "RdpSync SSH metadata scope v1\0" + _target.AbsoluteUri + "\0" + _accountName)));
     }
 
-    internal async Task<Snapshot> DownloadAsync(CancellationToken ct = default)
+    internal Task<Snapshot> DownloadAsync(CancellationToken ct = default) => DownloadAsync(false, ct);
+    internal Task<Snapshot> DownloadDevicesAsync(CancellationToken ct = default) => DownloadAsync(true, ct);
+
+    private async Task<Snapshot> DownloadAsync(bool devices, CancellationToken ct)
     {
+        var scope = devices ? _deviceScope : _scope;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);
-        using var request = NewRequest(HttpMethod.Get);
+        using var request = NewRequest(HttpMethod.Get, devices);
         request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
         using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
             .ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
-            return new Snapshot(_scope, false, Array.Empty<SshProfileWire>(), null);
+            return new Snapshot(scope, false, Array.Empty<SshProfileWire>(), null);
         if (response.StatusCode != HttpStatusCode.OK)
             throw WebDavSyncException.FromHttp((int)response.StatusCode);
         if (response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentRange is not null)
             throw new WebDavSyncException("SSH WebDAV 返回了不支持的文件编码或分段响应。");
 
         var tag = ReadStrongTag(response.Headers);
-        var body = await ReadBoundedAsync(response.Content, timeout.Token).ConfigureAwait(false);
+        var body = await ReadBoundedAsync(response.Content, devices ? SshDeviceDocument.MaxBytes : MaxBodyBytes, timeout.Token).ConfigureAwait(false);
         try
         {
-            var profiles = SshProfileCodec.Decode(StrictUtf8.GetString(body));
-            return new Snapshot(_scope, true, profiles, tag);
+            var payload = StrictUtf8.GetString(body);
+            if (!devices) return new Snapshot(scope, true, SshProfileCodec.Decode(payload), tag);
+            var doc = SshDeviceDocument.Decode(payload);
+            return new Snapshot(scope, true, doc.Profiles, tag, doc.Passwords);
         }
         catch (Exception e) when (e is DecoderFallbackException or FormatException)
         {
             throw WebDavSyncException.InvalidFormat();
         }
+        finally { CryptographicOperations.ZeroMemory(body); }
     }
 
-    internal async Task UploadAsync(Snapshot snapshot, IReadOnlyList<SshProfileWire> profiles, CancellationToken ct = default)
+    internal Task UploadAsync(Snapshot snapshot, IReadOnlyList<SshProfileWire> profiles, CancellationToken ct = default)
+        => UploadAsync(snapshot, false, () => SshProfileCodec.Encode(profiles), ct);
+
+    internal Task UploadDevicesAsync(Snapshot snapshot, SshDeviceDocument document, CancellationToken ct = default)
+        => UploadAsync(snapshot, true, document.Encode, ct);
+
+    private async Task UploadAsync(Snapshot snapshot, bool devices, Func<string> encode, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (!snapshot.BelongsTo(_scope))
+        if (!snapshot.BelongsTo(devices ? _deviceScope : _scope))
             throw new WebDavSyncException("SSH WebDAV 快照不属于此目标；请重新下载。");
-        ArgumentNullException.ThrowIfNull(profiles);
         if (!snapshot.CanUpdate)
             throw new WebDavSyncException("SSH WebDAV 未提供强 ETag，已阻止覆盖现有文件。");
 
         byte[] payload;
         try
         {
-            payload = StrictUtf8.GetBytes(SshProfileCodec.Encode(profiles));
+            payload = StrictUtf8.GetBytes(encode());
         }
         catch (Exception e) when (e is EncoderFallbackException or FormatException)
         {
             throw WebDavSyncException.InvalidFormat();
         }
-        if (payload.Length > MaxBodyBytes)
-            throw new WebDavSyncException("SSH WebDAV 文件超过 1 MiB。");
+        try { await PutAsync(snapshot, devices, payload, ct).ConfigureAwait(false); }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+    }
 
-        using var request = NewRequest(HttpMethod.Put);
+    private async Task PutAsync(Snapshot snapshot, bool devices, byte[] payload, CancellationToken ct)
+    {
+        using var request = NewRequest(HttpMethod.Put, devices);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
         if (snapshot.Exists)
         {
             if (!request.Headers.TryAddWithoutValidation("If-Match", snapshot.Tag!))
@@ -168,8 +193,8 @@ internal sealed class SshProfileDav
             throw WebDavSyncException.FromHttp(code);
     }
 
-    private HttpRequestMessage NewRequest(HttpMethod method) =>
-        new(method, _target) { Headers = { Authorization = _authorization } };
+    private HttpRequestMessage NewRequest(HttpMethod method, bool devices) =>
+        new(method, devices ? _deviceTarget : _target) { Headers = { Authorization = _authorization } };
 
     private static string? ReadStrongTag(HttpResponseHeaders headers)
     {
@@ -183,21 +208,21 @@ internal sealed class SshProfileDav
         return raw;
     }
 
-    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, CancellationToken ct)
+    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, int limit, CancellationToken ct)
     {
-        if (content.Headers.ContentLength > MaxBodyBytes)
-            throw new WebDavSyncException("SSH WebDAV 文件超过 1 MiB。");
+        if (content.Headers.ContentLength > limit)
+            throw new WebDavSyncException("SSH WebDAV 文件超过大小限制。");
 
         using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var body = new MemoryStream();
         var buffer = new byte[16 * 1024];
         while (true)
         {
-            var capacity = Math.Min(buffer.Length, MaxBodyBytes + 1 - (int)body.Length);
+            var capacity = Math.Min(buffer.Length, limit + 1 - (int)body.Length);
             var read = await stream.ReadAsync(buffer.AsMemory(0, capacity), ct).ConfigureAwait(false);
             if (read == 0) return body.ToArray();
-            if (body.Length + read > MaxBodyBytes)
-                throw new WebDavSyncException("SSH WebDAV 文件超过 1 MiB。");
+            if (body.Length + read > limit)
+                throw new WebDavSyncException("SSH WebDAV 文件超过大小限制。");
             body.Write(buffer, 0, read);
         }
     }

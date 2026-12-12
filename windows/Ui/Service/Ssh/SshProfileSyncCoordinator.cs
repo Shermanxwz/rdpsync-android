@@ -25,10 +25,10 @@ internal sealed class SshProfileSyncWriteUncertain : IOException
 }
 
 /// <summary>
-/// Dedicated metadata-only store. Not wired to the normal device/credential store.
+/// The catalog and the metadata sync ancestor never contain credentials.
 /// A scope's local list, last common ancestor, and immutable-ID ledger are one atomic local record.
 /// </summary>
-internal sealed class SshProfileSyncCoordinator
+internal sealed partial class SshProfileSyncCoordinator
 {
     private const int MaxRecordBytes = 4 * 1024 * 1024;
     private const int MaxHistoricalIds = 2000;
@@ -71,7 +71,7 @@ internal sealed class SshProfileSyncCoordinator
 
     // Explicit local edit only. An identity change uses a new UUID and cannot inherit the old ID.
     internal void ReplaceLocalMetadata(IReadOnlyList<SshProfileWire> profiles,
-        IReadOnlyList<SshProfileWire>? expected = null)
+        IReadOnlyList<SshProfileWire>? expected = null, string? passwordId = null, string? newPassword = null)
     {
         using var lease = Lock();
         var before = Read();
@@ -79,7 +79,12 @@ internal sealed class SshProfileSyncCoordinator
             throw new SshProfileMergeConflict(1);
         var local = Canonical(profiles);
         var history = Extend(before.History, local);
-        Persist(before with { Local = local, History = history });
+        var next = before with { Local = local, History = history };
+        if (string.IsNullOrEmpty(newPassword)) { Persist(next); return; }
+        var batch = Credentials();
+        batch.Stage(local.Single(row => row.Id == passwordId), newPassword, replacePassword: true);
+        if (batch.SkippedKeys != 0) throw new SshKeyAlreadySaved();
+        batch.Commit(() => Persist(next));
     }
 
     internal async Task<IReadOnlyList<SshProfileWire>> ReconcileAsync(CancellationToken ct = default,

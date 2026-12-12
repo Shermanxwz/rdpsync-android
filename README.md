@@ -2,9 +2,9 @@
 
 RdpSync manages remote desktop connections, SSH terminals and read-only SFTP browsing. Both clients can work locally. To share profiles and card order between devices, give them the same private HTTPS WebDAV collection. No public database listener is required.
 
-**Release status.** [v1.4.0](https://github.com/Shermanxwz/rdpsync/releases/tag/v1.4.0) is the published Android release. The source on this branch is the **1.5.0 candidate**. Windows builds and development APKs are tested on disposable runners. There is no official Windows installer or signed 1.5.0 upgrade in this pull request.
+**Builds and downloads.** See [releases](https://github.com/Shermanxwz/rdpsync/releases) for signed Android APKs and Windows portable packages. SSH password sync requires 1.5.1 or later on both devices. [Version 1.5.0](https://github.com/Shermanxwz/rdpsync/releases/tag/v1.5.0) supports SSH metadata sync only.
 
-## What is in the candidate
+## Features
 
 - Android uses Jetpack Compose and FreeRDP. Windows uses .NET 9 WPF, the system RDP ActiveX control, a local SQLite database and a tabbed desktop.
 - Both clients support local RDP cards, custom order, SSH profile groups, search, host-key review and an interactive terminal. The SSH catalog is separate from legacy RDP profiles.
@@ -16,13 +16,18 @@ RdpSync manages remote desktop connections, SSH terminals and read-only SFTP bro
 1. Create a private HTTPS WebDAV collection. Use a dedicated application password and limit access to that collection.
 2. Open WebDAV settings on each device, enter the same directory and account and test the connection. Changing either field clears the password in the editor. Save the new settings explicitly.
 3. For RDP, upload the first device’s profiles. On the other device, download or merge them. Matching local passwords survive a profile-only import. Merge checks for changes when the server supplies a strong ETag. Avoid simultaneous edits on servers without version checks. Upload replaces the whole selected file.
-4. For SSH, choose the WebDAV catalog on Windows. On Android, review the number of local hosts offered for sync. Confirm the displayed file and account before proceeding. Review the server fingerprint independently on every device before providing local credentials. A synced profile alone does not confer trust.
+4. For SSH, save the login password in the host editor. Leave the password field empty to keep the existing credential. Windows users can also check the save option when signing in from a local SSH connection card.
+5. On Windows, open **SSH → 切换到 WebDAV**. If the hosts are in the local library, click **导入本机主机** and choose **是** to copy passwords. Select **含密码 · 双向合并**, **含密码 · 上传覆盖** or **含密码 · 下载更新**, then **同步**. On Android, open **SSH**, enable **Include SSH passwords** and select the operation under **Review sync**.
+6. On the first device, upload or merge. On the receiving device, download to apply remote changes or merge to keep existing local passwords. Check the file URL and account each time. Verify host keys independently on every device.
 
 | File in the collection | Contents | Use |
 | --- | --- | --- |
 | `rdpsync_profiles.json` | RDP connection metadata and order | Default, passwords omitted |
 | `rdpsync_devices.json` | Legacy RDP data including **plaintext passwords** | Explicit, with an upload warning |
 | `rdpsync_ssh_profiles.json` | SSH metadata only | Independent manual sync with conditional writes |
+| `rdpsync_ssh_devices.json` | SSH profiles and **plaintext login passwords** | Explicit upload, download or merge |
+
+SSH **Upload** replaces the whole selected password file. **Download** updates matching IDs and keeps local-only hosts and saved private keys. **Merge** combines both lists, prefers local values and fills missing passwords. To remove a password from WebDAV, remove it locally and upload the intended list. A merge can restore a password still present on the server.
 
 HTTPS protects data in transit. The server and its backups can read these files. Changing modes leaves old files in place. Keep secrets out of names, groups and tags.
 
@@ -157,8 +162,8 @@ RdpSync is designed to avoid project-owned cloud services.
 - No analytics SDK or uploaded telemetry is included. Local session counters are used for diagnostics and optional adaptive quality.
 - No advertising SDK is included.
 - Android protects saved secrets with Android Keystore. Windows uses DPAPI for the current account. Connection metadata, including endpoints and usernames, remains locally readable.
-- SSH credentials, local key references and host trust stay on the device. The two clients do not sync a portable credential vault.
-- Default WebDAV JSON includes connection metadata but omits passwords. Explicit legacy sync includes plaintext passwords.
+- SSH private keys, key passphrases and host trust stay on the device. SSH password sync is optional.
+- Default WebDAV JSON includes connection metadata but omits passwords. Password-inclusive sync uses separate plaintext RDP and SSH files.
 
 For more detail, see [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
@@ -184,7 +189,7 @@ export JAVA_HOME=/path/to/jdk-21
 bash scripts/build-apk.sh
 ```
 
-The script builds FreeRDP and OpenSSL from pinned sources, runs tests and lint, verifies APKs and writes a checksum. The candidate is `com.rdp.sync`, version 1.5.0, code 23. A development signer cannot upgrade an official installation. Test on a disposable emulator or a separate device and keep your existing installation intact.
+The script builds FreeRDP and OpenSSL from pinned sources, runs tests and lint, verifies APKs and writes a checksum. The current source builds `com.rdp.sync`, version 1.5.1, code 24. A development signer cannot upgrade an official installation. Test on a disposable emulator or a separate device and keep your existing installation intact.
 
 ### Build the Windows candidate
 

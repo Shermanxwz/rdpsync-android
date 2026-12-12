@@ -196,7 +196,9 @@ namespace _1RM.Service
                 string.IsNullOrEmpty(assignCredentialName))
             {
                 await Application.Current.Dispatcher.InvokeAsync(() =>
-                    _1RM.View.Ssh.SshSessionWindows.OpenLegacy(Application.Current.MainWindow, sshProfile));
+                    _1RM.View.Ssh.SshSessionWindows.OpenLegacy(Application.Current.MainWindow, sshProfile,
+                        !sshProfile.IsTmpSession() && _sourceService.LocalDataSource is { } local &&
+                        ReferenceEquals(sshProfile.DataSource, local)));
                 return string.Empty;
             }
 

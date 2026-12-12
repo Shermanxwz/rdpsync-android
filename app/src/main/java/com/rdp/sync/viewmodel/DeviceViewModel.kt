@@ -11,6 +11,9 @@ import com.rdp.sync.network.WebDavSyncService
 import com.rdp.sync.network.safeOperationMessage
 import com.rdp.sync.network.ssh.LocalSshProfiles
 import com.rdp.sync.network.ssh.SshDavConfirmationTarget
+import com.rdp.sync.network.ssh.LocalSshCredentialStore
+import com.rdp.sync.network.ssh.SshPasswordSyncMode
+import com.rdp.sync.network.ssh.SshProfileWire
 import com.rdp.sync.network.ssh.SshDavSettingsChanged
 import com.rdp.sync.network.ssh.SshManualSyncResult
 import com.rdp.sync.repository.DeviceRepository
@@ -141,14 +144,20 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (!state.webDavSettingsLoaded || state.webDavCredentialUnavailable || state.webDavPassword.isEmpty()) null
         else SshDavConfirmationTarget.from(state.webDavUrl, state.webDavUsername)
 
-    internal suspend fun syncSshProfiles(expected: SshDavConfirmationTarget): SshManualSyncResult =
+    internal suspend fun syncSshProfiles(
+        expected: SshDavConfirmationTarget, mode: SshPasswordSyncMode?, rows: List<SshProfileWire>,
+    ): SshManualSyncResult =
         withContext(Dispatchers.IO) {
             val settings = secureSettings.load()
             if (settings.unavailable || settings.password.isEmpty() ||
                 SshDavConfirmationTarget.from(settings.url, settings.username) != expected) {
                 throw SshDavSettingsChanged()
             }
-            LocalSshProfiles(getApplication<Application>()).syncNow(settings.url, settings.username, settings.password)
+            val app = getApplication<Application>()
+            val store = LocalSshProfiles(app)
+            if (mode == null) store.syncNow(settings.url, settings.username, settings.password)
+            else store.syncWithPasswords(rows, mode, LocalSshCredentialStore(app),
+                settings.url, settings.username, settings.password)
         }
 
     fun syncWebdav(direction: SyncDirection = SyncDirection.MERGE) {

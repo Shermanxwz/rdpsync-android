@@ -8,10 +8,10 @@ import java.io.FileNotFoundException
 import java.io.IOException
 
 internal class SshManualSyncWriteUncertain : IOException(
-    "The remote SSH metadata write may have succeeded. Reconcile explicitly; no automatic retry was performed.",
+    "The remote SSH write may have succeeded. Reconcile explicitly; no automatic retry was performed.",
 )
 
-/** Local SSH metadata plus manual sync state; never opens the device credential store. */
+/** The local catalog and three-way merge ancestors contain metadata only. */
 internal class LocalSshProfiles(context: Context) {
     private val path = AtomicFile(File(context.applicationContext.noBackupFilesDir, "ssh-profile-list.json"))
 
@@ -26,6 +26,33 @@ internal class LocalSshProfiles(context: Context) {
         val next = change(current)
         write(SshLocalStateCodec.encode(next))
         next.profiles
+    }
+
+    fun saveHost(
+        expected: List<SshProfileWire>, profile: SshProfileWire, password: String,
+        credentials: LocalSshCredentialStore,
+    ): List<SshProfileWire> = synchronized(lock) {
+        if (password.isEmpty()) return@synchronized update(expected) { it.saveRow(profile) }
+        val current = read()
+        check(current.profiles == expected)
+        val next = current.saveRow(profile)
+        val encoded = SshLocalStateCodec.encode(next)
+        credentials.withPasswordBatch { batch ->
+            batch.stage(profile.id, password, replacePassword = true)
+            if (batch.skippedKeys != 0) throw SshKeyAlreadySaved()
+            batch.commit { write(encoded) }
+        }
+        next.profiles
+    }
+
+    fun syncWithPasswords(
+        expected: List<SshProfileWire>, mode: SshPasswordSyncMode, credentials: LocalSshCredentialStore,
+        davUrl: String, davUsername: String, davPassword: String,
+    ): SshManualSyncResult = synchronized(lock) {
+        val current = read()
+        if (current.profiles != expected) throw SshDavConflict()
+        val dav = SshProfileDav(davUrl, davUsername, davPassword)
+        credentials.withPasswordBatch { batch -> syncSshPasswords(current, dav, mode, batch, ::write) }
     }
 
     fun remove(

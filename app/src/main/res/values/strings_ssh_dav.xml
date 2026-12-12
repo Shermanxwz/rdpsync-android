@@ -17,4 +17,17 @@
     <string name="ssh_dav_no_etag">The WebDAV server provided no strong ETag. No update was attempted.</string>
     <string name="ssh_dav_uncertain">The remote write may have completed but could not be verified. Check WebDAV before retrying.</string>
     <string name="ssh_dav_failed">Could not sync SSH host metadata. Check the HTTPS WebDAV settings.</string>
+    <string name="ssh_dav_passwords">Include SSH passwords (plaintext on WebDAV)</string>
+    <string name="ssh_dav_password_title">Sync SSH hosts and passwords?</string>
+    <string name="ssh_dav_password_warning">Local hosts: %1$d. Anyone who can read this file can see the passwords. Private keys, passphrases and trust decisions stay on this device.</string>
+    <string name="ssh_dav_merge">Merge both lists. Prefer local passwords and fill in missing ones.</string>
+    <string name="ssh_dav_upload">Replace the remote file with this list. Remote-only hosts and passwords will be removed.</string>
+    <string name="ssh_dav_download">Download and update matching hosts and passwords. Keep other local hosts and keys.</string>
+    <string name="ssh_dav_password_done">SSH password sync completed.</string>
+    <string name="ssh_dav_password_result">Passwords in file: %1$d. Updated locally: %2$d. Local keys kept: %3$d.</string>
+    <string name="ssh_dav_missing">No SSH password file found. Upload from the device with the saved passwords first.</string>
+    <string name="ssh_dav_locked">Could not read or save a local SSH credential. Check local credentials and retry.</string>
+    <string name="ssh_dav_key_in_use">A private key is saved for this host. To replace it, switch to password in Credentials.</string>
+    <string name="ssh_dav_too_long">Password exceeds 4096 UTF-8 bytes.</string>
+    <string name="ssh_dav_edit_hint">Optional. Leave blank to keep the saved credential. Use WebDAV to sync passwords.</string>
 </resources>

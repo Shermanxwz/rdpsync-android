@@ -17,6 +17,7 @@ using _1RM.Model.Protocol;
 using _1RM.Service.DataSource;
 using _1RM.Service.Locality;
 using _1RM.Service.Sync;
+using _1RM.Service.Ssh;
 using _1RM.View;
 using _1RM.View.Host;
 using _1RM.View.Host.ProtocolHosts;
@@ -296,7 +297,15 @@ namespace _1RM.Service.SelfTest
                     profiles.Address.Text = "shell.invalid";
                     profiles.Username.Text = "fixture";
                     profiles.Tags.Text = "local, test";
+                    var temporaryPassword = Guid.NewGuid().ToString("D");
+                    profiles.LoginPassword.Password = temporaryPassword;
                     profiles.SaveCurrent();
+                    var localSsh = SshProfileSyncCoordinator.LocalOnly(catalog);
+                    var savedRow = localSsh.ReadLocalMetadata().Single();
+                    var savedLogin = new SshDeviceCredentials(catalog, localSsh.Scope, savedRow);
+                    using (var unlocked = savedLogin.ReadForTransfer(savedLogin.Capture()!, null))
+                        Ensure(unlocked.Password == temporaryPassword && profiles.LoginPassword.Password.Length == 0,
+                            "Saving a password must persist it separately and clear the editor.");
                     Ensure(profiles.Hosts.Items.Count == 1 && profiles.TerminalButton.IsEnabled &&
                         profiles.SftpButton.IsEnabled && profiles.Address.IsReadOnly,
                         "SSH profile creation must enable the native actions and freeze the identity.");

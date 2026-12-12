@@ -17,7 +17,10 @@ internal class SshProfileIdentityConflict : IOException(
 )
 
 internal data class SshBoundHost(val host: String, val port: Int, val username: String)
-internal data class SshManualSyncResult(val profiles: List<SshProfileWire>, val uploaded: Boolean)
+internal data class SshManualSyncResult(
+    val profiles: List<SshProfileWire>, val uploaded: Boolean,
+    val passwordCount: Int? = null, val changedPasswords: Int = 0, val skippedKeys: Int = 0,
+)
 
 internal data class SshLocalSyncState(
     val profiles: List<SshProfileWire> = emptyList(),

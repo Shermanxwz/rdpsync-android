@@ -18,7 +18,7 @@ public sealed record SshProfileWire(
 public static class SshProfileCodec
 {
     public const string FileName = "rdpsync_ssh_profiles.json";
-    private const string Protocol = "rdpsync-ssh-profiles";
+    internal const string Protocol = "rdpsync-ssh-profiles";
     private static readonly string[] Fields = { "id", "name", "host", "port", "username", "group", "tags", "icon", "color", "sortOrder" };
     private static readonly Regex HostPattern = new(@"\A[A-Za-z0-9:.\-]{1,253}\z", RegexOptions.CultureInvariant);
 
@@ -41,10 +41,8 @@ public static class SshProfileCodec
         try
         {
             Need(Encoding.UTF8.GetByteCount(payload) <= 1_048_576);
-            using var raw = new StringReader(payload);
-            using var reader = new JsonTextReader(raw) { DateParseHandling = DateParseHandling.None, MaxDepth = 8 };
-            var root = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
-            Need(!reader.Read() && Exact(root, new[] { "schema", "format", "profiles" }));
+            var root = ParseObject(payload);
+            Need(Exact(root, new[] { "schema", "format", "profiles" }));
             Need(Number(root["schema"]) == 1 && Value(root["format"]) == Protocol);
             var entries = (JArray)root["profiles"]!;
             Need(entries.Count <= 500);
@@ -66,6 +64,15 @@ public static class SshProfileCodec
         {
             throw new FormatException("Invalid SSH profile file");
         }
+    }
+
+    internal static JObject ParseObject(string payload)
+    {
+        using var raw = new StringReader(payload);
+        using var reader = new JsonTextReader(raw) { DateParseHandling = DateParseHandling.None, MaxDepth = 8 };
+        var root = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+        Need(!reader.Read());
+        return root;
     }
 
     private static bool Exact(JObject o, IEnumerable<string> fields)

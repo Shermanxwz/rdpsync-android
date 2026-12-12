@@ -15,13 +15,15 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rdp.sync.network.ssh.LocalSshProfiles
+import com.rdp.sync.network.ssh.LocalSshCredentialStore
+import com.rdp.sync.network.ssh.SshAuth
 import com.rdp.sync.ui.MainActivity
 import java.util.UUID
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Drives the real production SSH route without credentials, host negotiation or network access. */
+/** Drives the SSH route with a temporary credential and no network access. */
 @RunWith(AndroidJUnit4::class)
 class SshProfilesUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -77,8 +79,14 @@ class SshProfilesUiTest {
         compose.onNodeWithTag("ssh_host_name").performTextInput(other)
         compose.onNodeWithTag("ssh_host_address").performTextInput("second.invalid")
         compose.onNodeWithTag("ssh_host_username").performTextInput("fixture")
+        val password = UUID.randomUUID().toString()
+        compose.onNodeWithTag("ssh_host_password").performScrollTo().performTextInput(password)
         compose.onNodeWithTag("ssh_save_host").performClick()
         compose.waitUntil(10_000) { names() == listOf(name, other) }
+        val id = UUID.fromString(store.list().single { it.name == other }.id)
+        val credentials = LocalSshCredentialStore(compose.activity.applicationContext)
+        val login = credentials.load(id) as SshAuth.Password
+        try { check(login.bytes.decodeToString() == password) } finally { login.bytes.fill(0) }
         menuForOther()
         compose.onNodeWithText(label(R.string.ssh_move_up)).performClick()
         compose.waitUntil(10_000) { names() == listOf(other, name) }
@@ -93,6 +101,7 @@ class SshProfilesUiTest {
         compose.onNodeWithText(label(R.string.delete)).performClick()
         compose.onNodeWithTag("ssh_delete_confirm").performClick()
         compose.waitUntil(10_000) { names() == listOf(name) }
+        check(credentials.load(id) == null)
         compose.onNodeWithContentDescription(label(R.string.ssh_hosts_back)).performClick()
         open()
         compose.onNodeWithText("SSH  ·  " + other).assertDoesNotExist()

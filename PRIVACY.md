@@ -10,7 +10,7 @@ SSH host metadata and trust fingerprints are stored locally. Saved SSH login mat
 
 The Android connector records operation names and fixed error categories for native exceptions. System and third-party logs can still include device or network information. Review logs before sharing them.
 
-Android backup and device-to-device transfer of application data are disabled. The 1.5.0 candidate uses the `com.rdp.sync` package. An earlier preview with a different package ID has separate storage. A build signed with a development key cannot update a release signed with a different key.
+Android backup and device-to-device transfer of application data are disabled. The app uses the `com.rdp.sync` package. An earlier preview with a different package ID has separate storage. A build signed with a development key cannot update a release signed with a different key.
 
 ## Windows local data
 
@@ -32,8 +32,8 @@ Connections, sync and update checks have different destinations.
 - Android checks the selected RDP certificate against the local trust decision. Windows uses the system RDP control and its certificate policy. Check any identity warning with the server administrator.
 - WebDAV authentication goes to the configured service. Clients can check and create missing parent collections on that service. They do not follow redirects or keep a shared WebDAV cookie jar. Use HTTPS. Connection settings are local. Editing the URL or username clears the password in the draft.
 - Manual SSH sync can send names, host addresses, ports, usernames, groups, tags, icons, colors, order and stable IDs to `rdpsync_ssh_profiles.json`. Windows separates local-only profiles and the WebDAV account catalog. Android offers the local SSH list for manual reconciliation with the confirmed account. Check the destination and the list before confirming.
-- SSH login passwords, passphrases, private keys, local key references and host trust are excluded from the sync format. Do not put secrets in names, tags or other metadata.
-- Default profile-only sync uses `rdpsync_profiles.json`, including connection metadata but **omitting passwords**. Its download/import preserves matching local passwords.
+- If you select **Include SSH passwords**, the app uses `rdpsync_ssh_devices.json`. This contains host metadata and **plaintext SSH login passwords**. Anyone with read access to that file or its backups can see them. Private keys, passphrases, local key references and trust decisions stay on each device. Clearing a local password or switching back to metadata sync leaves the remote password file in place. Do not put secrets in names, tags or other metadata.
+- Default RDP profile-only sync uses `rdpsync_profiles.json`, including connection metadata but **omitting passwords**. Its download/import preserves matching local passwords.
 - Explicit legacy/password-inclusive sync uses `rdpsync_devices.json` and includes plaintext RDP passwords. It is not end-to-end encrypted. The default mode does not delete or modify an existing legacy file; old copies may still contain passwords.
 - WebDAV connection testing creates a uniquely named file with a random marker, reads it back and deletes it after verification. A failed check may leave a small probe in the collection.
 
@@ -50,7 +50,7 @@ Phone storage redirection is **off by default**. When you explicitly enable phon
 - Only the user-selected RDP session receives drive redirection while enabled; no data is uploaded to any project-operated service.
 - Read/write access allows remote session applications to directly read, create, modify, rename, and delete files in the redirected phone folders.
 - Stopping sharing (**Stop sharing / 停止共享**) or disconnecting revokes future remote access for the session; already completed writes, deletions, or transmitted bytes cannot be recalled, and a stale drive icon may remain visible in the remote file manager until refreshed or reconnected.
-- Note: Version 1.4.0 offered phone storage redirection. The 1.5.0 candidate also provides a separate app-private Shared Space.
+- Note: Version 1.4.0 offered phone storage redirection. The app also provides a separate app-private Shared Space.
 
 ## Explicit File Transfer (CLIPRDR Fallback)
 

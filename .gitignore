@@ -71,6 +71,7 @@ windows-dist/
 rdpsync_devices.json
 rdpsync_profiles.json
 rdpsync_ssh_profiles.json
+rdpsync_ssh_devices.json
 .ssh/
 id_rsa
 id_dsa

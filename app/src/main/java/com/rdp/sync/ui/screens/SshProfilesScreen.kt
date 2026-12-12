@@ -21,6 +21,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +85,10 @@ import com.rdp.sync.network.ssh.SshDavConflict
 import com.rdp.sync.network.ssh.SshDavReadOnly
 import com.rdp.sync.network.ssh.SshDavSettingsChanged
 import com.rdp.sync.network.ssh.SshManualSyncResult
+import com.rdp.sync.network.ssh.SshPasswordSyncMode
+import com.rdp.sync.network.ssh.SshPasswordFileMissing
+import com.rdp.sync.network.ssh.SshKeyAlreadySaved
+import com.rdp.sync.network.ssh.SshCredentialUnavailable
 import com.rdp.sync.network.ssh.SshManualSyncWriteUncertain
 import com.rdp.sync.network.ssh.SshProfileIdentityConflict
 import com.rdp.sync.network.ssh.SshProfileMergeConflict
@@ -120,7 +128,7 @@ private fun SshHostFilters(label: String, choices: List<String>, selected: Strin
 internal fun SshProfilesScreen(
     onBack: () -> Unit,
     davTarget: SshDavConfirmationTarget? = null,
-    onSyncMetadata: (suspend (SshDavConfirmationTarget) -> SshManualSyncResult)? = null,
+    onSync: (suspend (SshDavConfirmationTarget, SshPasswordSyncMode?, List<SshProfileWire>) -> SshManualSyncResult)? = null,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
@@ -140,7 +148,8 @@ internal fun SshProfilesScreen(
     var terminalProfile by remember { mutableStateOf<SshProfileWire?>(null) }
     var message by remember { mutableStateOf<Int?>(null) }
     var sshSyncPrompt by remember { mutableStateOf<SshDavConfirmationTarget?>(null) }
-    var sshSyncCount by remember { mutableStateOf<Int?>(null) }
+    var sshLastSync by remember { mutableStateOf<SshManualSyncResult?>(null) }
+    var includePasswords by remember(davTarget) { mutableStateOf(false) }
 
     LaunchedEffect(repo) {
         try {
@@ -182,9 +191,10 @@ internal fun SshProfilesScreen(
         scope.launch {
             try {
                 listings = withContext(Dispatchers.IO) { change(expected) }
-                sshSyncCount = null
+                sshLastSync = null
                 message = R.string.ssh_hosts_saved
             } catch (cancel: CancellationException) { throw cancel }
+            catch (_: SshKeyAlreadySaved) { message = R.string.ssh_dav_key_in_use }
             catch (_: Exception) { message = R.string.ssh_hosts_storage_error }
             finally { busy = false }
         }
@@ -262,13 +272,25 @@ internal fun SshProfilesScreen(
                         if (davTarget == null) {
                             Text(stringResource(R.string.ssh_dav_unconfigured))
                         } else {
-                            Text(stringResource(R.string.ssh_dav_destination, davTarget.fileUrl))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = includePasswords, onCheckedChange = { includePasswords = it },
+                                    enabled = !busy, modifier = Modifier.testTag("ssh_dav_passwords"))
+                                Text(stringResource(R.string.ssh_dav_passwords))
+                            }
+                            Text(stringResource(R.string.ssh_dav_destination,
+                                if (includePasswords) davTarget.passwordFileUrl else davTarget.fileUrl))
                             Text(stringResource(R.string.ssh_dav_account, davTarget.username))
                         }
-                        sshSyncCount?.let { count -> Text(stringResource(R.string.ssh_dav_count, count)) }
+                        sshLastSync?.let { result ->
+                            Text(stringResource(R.string.ssh_dav_count, result.profiles.size))
+                            result.passwordCount?.let { count ->
+                                Text(stringResource(R.string.ssh_dav_password_result, count,
+                                    result.changedPasswords, result.skippedKeys))
+                            }
+                        }
                         TextButton(
                             onClick = { sshSyncPrompt = davTarget },
-                            enabled = ready && !busy && davTarget != null && onSyncMetadata != null,
+                            enabled = ready && !busy && davTarget != null && onSync != null,
                             modifier = Modifier.testTag("ssh_dav_review"),
                         ) { Text(stringResource(R.string.ssh_dav_review)) }
                     }
@@ -360,32 +382,56 @@ internal fun SshProfilesScreen(
     }
 
     sshSyncPrompt?.let { expected ->
+        var mode by remember { mutableStateOf(SshPasswordSyncMode.MERGE) }
+        val withPasswords = remember { includePasswords }
+        val confirmedRows = remember { listings }
         AlertDialog(
             onDismissRequest = { sshSyncPrompt = null },
-            title = { Text(stringResource(R.string.ssh_dav_confirm_title)) },
+            title = { Text(stringResource(if (withPasswords) R.string.ssh_dav_password_title else R.string.ssh_dav_confirm_title)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.ssh_dav_destination, expected.fileUrl))
+                    Text(stringResource(R.string.ssh_dav_destination,
+                        if (withPasswords) expected.passwordFileUrl else expected.fileUrl))
                     Text(stringResource(R.string.ssh_dav_account, expected.username))
-                    Text(stringResource(R.string.ssh_dav_confirm_body, listings.size))
+                    if (withPasswords) {
+                        Text(stringResource(R.string.ssh_dav_password_warning, confirmedRows.size), color = colors.error)
+                        SshPasswordSyncMode.entries.forEach { choice ->
+                            val title = when (choice) {
+                                SshPasswordSyncMode.MERGE -> R.string.ssh_dav_merge
+                                SshPasswordSyncMode.UPLOAD -> R.string.ssh_dav_upload
+                                SshPasswordSyncMode.DOWNLOAD -> R.string.ssh_dav_download
+                            }
+                            Row(Modifier.fillMaxWidth().testTag("ssh_dav_${choice.name}").selectable(
+                                selected = choice == mode, role = Role.RadioButton, onClick = { mode = choice },
+                            ).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = choice == mode, onClick = null)
+                                Text(stringResource(title), Modifier.padding(start = 10.dp))
+                            }
+                        }
+                    } else Text(stringResource(R.string.ssh_dav_confirm_body, confirmedRows.size))
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && davTarget == expected && onSyncMetadata != null,
+                    enabled = !busy && davTarget == expected && onSync != null,
                     modifier = Modifier.testTag("ssh_dav_confirm"),
                     onClick = {
-                        val sync = onSyncMetadata ?: return@TextButton
+                        val sync = onSync ?: return@TextButton
+                        val selectedMode = mode.takeIf { withPasswords }
                         sshSyncPrompt = null
                         busy = true
                         message = null
-                        sshSyncCount = null
+                        sshLastSync = null
                         scope.launch {
                             try {
-                                val result = sync(expected)
+                                val result = sync(expected, selectedMode, confirmedRows)
                                 listings = result.profiles
-                                sshSyncCount = result.profiles.size
-                                message = if (result.uploaded) R.string.ssh_dav_uploaded else R.string.ssh_dav_synced
+                                sshLastSync = result
+                                message = when {
+                                    selectedMode != null -> R.string.ssh_dav_password_done
+                                    result.uploaded -> R.string.ssh_dav_uploaded
+                                    else -> R.string.ssh_dav_synced
+                                }
                             } catch (cancel: CancellationException) { throw cancel }
                             catch (failure: Exception) {
                                 message = when (failure) {
@@ -393,6 +439,8 @@ internal fun SshProfilesScreen(
                                     is SshProfileMergeConflict, is SshDavConflict -> R.string.ssh_dav_conflict
                                     is SshProfileIdentityConflict -> R.string.ssh_dav_identity
                                     is SshDavReadOnly -> R.string.ssh_dav_no_etag
+                                    is SshPasswordFileMissing -> R.string.ssh_dav_missing
+                                    is SshCredentialUnavailable -> R.string.ssh_dav_locked
                                     is SshManualSyncWriteUncertain -> R.string.ssh_dav_uncertain
                                     else -> R.string.ssh_dav_failed
                                 }
@@ -499,9 +547,9 @@ internal fun SshProfilesScreen(
         HostEditor(
             source = draft.source,
             onDismiss = { edit = null },
-            onSave = { profile ->
+            onSave = { profile, password ->
                 edit = null
-                updateHosts { expected -> repo.update(expected) { it.saveRow(profile) } }
+                updateHosts { expected -> repo.saveHost(expected, profile, password, secrets) }
             },
         )
     }
@@ -577,7 +625,9 @@ internal fun SshProfilesScreen(
 }
 
 @Composable
-private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (SshProfileWire) -> Unit) {
+private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (SshProfileWire, String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    val tooLong = password.toByteArray().size > 4096
     var name by remember { mutableStateOf(source?.name ?: "") }
     var host by remember { mutableStateOf(source?.host ?: "") }
     var port by remember { mutableStateOf(source?.port?.toString() ?: "22") }
@@ -586,11 +636,12 @@ private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (
     var tags by remember { mutableStateOf(source?.tags?.joinToString(", ") ?: "") }
     val endpoint = port.toIntOrNull()?.let { runCatching { SshEndpoint.of(host, it) }.getOrNull() }
     val tagList = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-    val good = endpoint != null && name.isNotBlank() && username.isNotBlank() &&
+    val good = !tooLong && endpoint != null && name.isNotBlank() && username.isNotBlank() &&
         (name + username + group + tags).none { it.isISOControl() } &&
         tagList.size <= 32 && tagList.all { it.length <= 64 }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(stringResource(if (source == null) R.string.ssh_hosts_add else R.string.ssh_hosts_edit)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -598,6 +649,11 @@ private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (
                 OutlinedTextField(host, { host = it.take(255) }, enabled = source == null, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_address)) }, modifier = Modifier.testTag("ssh_host_address"))
                 OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, enabled = source == null, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_port)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedTextField(username, { username = it.take(128) }, enabled = source == null, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_username)) }, modifier = Modifier.testTag("ssh_host_username"))
+                OutlinedTextField(password, { password = it }, singleLine = true, isError = tooLong,
+                    label = { Text(stringResource(R.string.ssh_hosts_password)) },
+                    supportingText = { Text(stringResource(if (tooLong) R.string.ssh_dav_too_long else R.string.ssh_dav_edit_hint)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.testTag("ssh_host_password"))
                 OutlinedTextField(group, { group = it.take(128) }, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_group)) })
                 OutlinedTextField(tags, { tags = it.take(2100) }, singleLine = true, label = { Text(stringResource(R.string.ssh_hosts_tags)) })
                 if (source != null) Text(stringResource(R.string.ssh_hosts_edit_endpoint_help))
@@ -611,7 +667,7 @@ private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (
                     name = name.trim(), host = ep.host, port = ep.port, username = username.trim(),
                     group = group.trim(), tags = tagList, icon = source?.icon ?: "", color = source?.color ?: "",
                     sortOrder = source?.sortOrder ?: 0,
-                ))
+                ), password)
             }, modifier = Modifier.testTag("ssh_save_host")) { Text(stringResource(R.string.ssh_hosts_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ssh_hosts_cancel)) } },

@@ -14,7 +14,7 @@ data class SshProfileWire(
 
 object SshProfileCodec {
     const val FILE_NAME = "rdpsync_ssh_profiles.json"
-    private const val PROTOCOL = "rdpsync-ssh-profiles"
+    internal const val PROTOCOL = "rdpsync-ssh-profiles"
     private val fields = setOf("id", "name", "host", "port", "username", "group", "tags", "icon", "color", "sortOrder")
     private val safeHost = Regex("[A-Za-z0-9:.\\-]{1,253}")
     private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

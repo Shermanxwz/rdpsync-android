@@ -54,7 +54,7 @@ fun AppNavigation() {
             SshProfilesScreen(
                 onBack = { navController.popBackStack() },
                 davTarget = viewModel.sshDavTargetFor(uiState),
-                onSyncMetadata = viewModel::syncSshProfiles,
+                onSync = viewModel::syncSshProfiles,
             )
         }
 

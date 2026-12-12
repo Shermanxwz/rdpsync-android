@@ -29,6 +29,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** Both real clients use one disposable network peer. No published probe, real profile or user-selected URL. */
 class CrossClientLoopbackTest {
@@ -40,6 +41,8 @@ class CrossClientLoopbackTest {
         if (System.getenv("GITHUB_WORKFLOW") == "Android CI") check(!dll.isNullOrBlank())
         assumeTrue("Build RdpSync.ProtocolProbe to run both clients", !dll.isNullOrBlank())
         val secret = UUID.randomUUID().toString()
+        val sshSecret = " 临时 🔑 \\\" " + UUID.randomUUID().toString() + "  "
+        val accepted = AtomicReference(sshSecret)
         val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val pin = KeyUtils.getFingerPrint(BuiltinDigests.sha256, key.public)
         val root = tmp.newFolder("home").toPath()
@@ -56,7 +59,7 @@ class CrossClientLoopbackTest {
             setSubsystemFactories(listOf(SftpSubsystemFactory.Builder().build()))
             setPasswordAuthenticator { user, value, _ ->
                 attempts.incrementAndGet()
-                user == "fixture" && value == secret
+                user == "fixture" && value == accepted.get()
             }
             setShellFactory { AndroidSshPtyLoopbackTest.FixtureShell(opened, resized, receipt) }
         }
@@ -81,7 +84,15 @@ class CrossClientLoopbackTest {
                 override fun compareAndSet(endpoint: SshEndpoint, previous: String?, replacement: String) = false
             }
             val target = SshEndpoint.of("127.0.0.1", peer.port)
-            val bytes = secret.toByteArray()
+            val login = original.copy(host = target.host, port = target.port, id = UUID.randomUUID().toString())
+            val local = SshLocalSyncState().withProfiles(listOf(login))
+            val exporter = SshPasswordBatch({ SshAuth.Password(sshSecret.toByteArray()) },
+                { _, _ -> error("Unexpected local change") }, { error("Unexpected deletion") })
+            assertTrue(syncSshPasswords(local, dav, SshPasswordSyncMode.UPLOAD, exporter) { catalog ->
+                assertFalse(catalog.decodeToString().contains(sshSecret))
+            }.uploaded)
+            val staleDevices = dav.loadDevices()
+            val bytes = sshSecret.toByteArray()
             try {
                 AndroidSshTransport(pins).connect(target, "fixture", SshAuth.Password(bytes)).use { session ->
                     session.withSftp { channel -> assertEquals(5L, channel.stat("roundtrip.txt").size) }
@@ -123,6 +134,29 @@ class CrossClientLoopbackTest {
             assertEquals("abc", receipt.get(3, TimeUnit.SECONDS))
             // One Android auth, one .NET PTY and one .NET SFTP. Neither probe nor changed key may authenticate.
             assertEquals(3, attempts.get())
+            accepted.set(sshSecret + " 新 ")
+            var restored: ByteArray? = null
+            val importer = SshPasswordBatch({ null }, { id, value ->
+                check(id.toString() == login.id)
+                restored = (value as SshAuth.Password).bytes.copyOf()
+            }, { error("Unexpected deletion") })
+            val received = syncSshPasswords(SshLocalSyncState(), dav, SshPasswordSyncMode.DOWNLOAD, importer) {
+                assertFalse(it.decodeToString().contains(sshSecret))
+            }
+            assertEquals(login, received.profiles.single())
+            assertEquals(1, received.changedPasswords)
+            val restoredBytes = checkNotNull(restored)
+            try {
+                check(restoredBytes.decodeToString() == accepted.get())
+                AndroidSshTransport(pins).connect(target, login.username, SshAuth.Password(restoredBytes)).use { session ->
+                    session.withSftp { channel -> assertEquals(5L, channel.stat("roundtrip.txt").size) }
+                }
+            } finally { restoredBytes.fill(0) }
+            assertEquals(4, attempts.get())
+            assertThrows(SshDavConflict::class.java) {
+                dav.saveDevices(SshDeviceDocument(staleDevices.profiles, staleDevices.passwords), staleDevices)
+            }
+            assertEquals(2, fixture.deviceWrites)
             val rdp = SyncManager.parseDevices(WebDavSyncService.syncFromCloud(url, "fixture", secret).getOrThrow(), false)
             assertEquals(listOf("First", "Windows 远程"), rdp.map { it.name })
             assertTrue(rdp.all { it.password.isEmpty() && !it.passwordProvided })
@@ -147,6 +181,8 @@ class CrossClientLoopbackTest {
         private val auth = Credentials.basic("fixture", secret)
         private var rdp: String? = null
         private var ssh: String? = null
+        private var devices: String? = null
+        @Volatile var deviceWrites = 0
         @Volatile var sshWrites = 0
         @Volatile var rdpWrites = 0
         @Volatile var staleRdpWrites = 0
@@ -157,6 +193,22 @@ class CrossClientLoopbackTest {
             fun response(code: Int) = MockResponse().setResponseCode(code)
             if (request.getHeader("Authorization") != auth) return response(401)
             if (request.method == "PROPFIND" && request.path == "/shared/") return response(207)
+            if (request.path == "/shared/rdpsync_ssh_devices.json") {
+                val version = "\"devices-$deviceWrites\""
+                if (request.method == "GET") {
+                    val payload = devices ?: return response(404)
+                    return response(200).setHeader("ETag", version).setBody(payload)
+                }
+                if (request.method != "PUT") return response(405)
+                val valid = if (devices == null) request.getHeader("If-None-Match") == "*"
+                    else request.getHeader("If-Match") == version
+                if (!valid) return response(412)
+                val data = request.body.readUtf8()
+                if (secret in data || "privateKey" in data || "fingerprint" in data) return response(400)
+                devices = data
+                deviceWrites++
+                return response(201)
+            }
             val profile = when (request.path) {
                 "/shared/rdpsync_ssh_profiles.json" -> true
                 "/shared/rdpsync_profiles.json" -> false

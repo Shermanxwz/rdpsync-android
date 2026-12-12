@@ -1,6 +1,12 @@
 # Changelog
 
-## 1.5.0 candidate (unreleased)
+## 1.5.1
+
+- Save or update SSH login passwords directly in the Windows and Android host editors. The Windows login prompt can also save a local connection card to the SSH catalog after successful sign-in.
+- Optionally transfer SSH profiles and login passwords in a separate plaintext WebDAV file, `rdpsync_ssh_devices.json`. Choose merge, upload or download. Private keys, passphrases and host trust stay on the device.
+- Test a password round trip using both client implementations against a disposable SSH and WebDAV service.
+
+## 1.5.0
 
 - Added a Windows WPF client, shared RDP profile ordering, device-local SSH credentials, an interactive terminal and a read-only SFTP browser.
 - Separated SSH metadata from both RDP files. Added conditional writes and scoped SSH conflict handling. Both editors discard the old login when the WebDAV destination changes.

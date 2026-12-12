@@ -25,7 +25,7 @@ internal static class SshSessionWindows
 
     // Defer reading a locally created legacy profile until the SSH key has been verified.
     // Its command, external runner and automatic SFTP flags are intentionally not propagated.
-    internal static void OpenLegacy(Window owner, SSH source)
+    internal static void OpenLegacy(Window owner, SSH source, bool localCard)
     {
         if (!int.TryParse(source.Port, NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
             string.IsNullOrWhiteSpace(source.UserName))
@@ -35,7 +35,27 @@ internal static class SshSessionWindows
         }
         var row = new SshProfileWire(Guid.NewGuid().ToString("D"), source.DisplayName, source.Address, port,
             source.UserName, "", Array.Empty<string>(), "", "", 0);
-        Open(owner, row, null, false, source);
+        SshDeviceCredentials? credentials = null;
+        if (localCard)
+        {
+            try
+            {
+                var endpoint = SshEndpoint.Parse(row.Host, port);
+                var stable = row with
+                {
+                    Id = SshProfileSyncCoordinator.CardProfileId(source.Id, endpoint, row.Username),
+                    Host = endpoint.Host
+                };
+                _ = SshProfileCodec.Encode(new[] { stable });
+                credentials = new SshDeviceCredentials(Root, SshProfileSyncCoordinator.LocalOnly(Root).Scope, stable);
+                row = stable;
+            }
+            catch (Exception e) when (e is FormatException or ArgumentException)
+            {
+                // Cards that cannot be represented by the portable schema still use their original login.
+            }
+        }
+        Open(owner, row, credentials, false, source);
     }
 
     internal static void Open(Window parent, SshProfileWire row, SshDeviceCredentials? credentials,
@@ -55,7 +75,7 @@ internal static class SshSessionWindows
             };
             var native = new VerifiedNativeSsh(new SshTrustCoordinator(new SshLocalHostPins()), window, row,
                 (pin, ct) => window.Dispatcher.InvokeAsync(() =>
-                    Prompt(window, title, pin, credentials, legacy, ct), DispatcherPriority.Normal, ct).Task);
+                    Prompt(window, title, pin, credentials, legacy, row, ct), DispatcherPriority.Normal, ct).Task);
             if (listing) ShowDirectory(window, native);
             else ShowTerminal(window, row, native);
         }
@@ -157,7 +177,7 @@ internal static class SshSessionWindows
     }
 
     private static SshLogin Prompt(Window owner, string title, string pin, SshDeviceCredentials? credentials,
-        SSH? legacy, CancellationToken ct)
+        SSH? legacy, SshProfileWire row, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!owner.IsVisible) throw new OperationCanceledException();
@@ -193,18 +213,24 @@ internal static class SshSessionWindows
         body.Children.Add(choose);
         var label = new TextBlock { Margin = new Thickness(0, 12, 0, 5) };
         var password = new PasswordBox { MaxLength = 4096, MinHeight = 32 };
-        var save = new CheckBox { Content = "登录成功后仅保存在此设备上，用 Windows 当前用户加密", Margin = new Thickness(0, 12, 0, 0) };
+        var save = new CheckBox { Content = "登录成功后加密保存凭据", Margin = new Thickness(0, 12, 0, 0) };
         body.Children.Add(label);
         body.Children.Add(password);
         body.Children.Add(save);
         methods.SelectionChanged += (_, _) =>
         {
             var key = methods.SelectedIndex == keyMethod;
+            save.Content = key ? "登录成功后在本机加密保存私钥和口令"
+                : legacy != null ? "登录成功后将主机和密码保存到「SSH 主机」，可手动同步"
+                : "登录成功后保存密码，可在 SSH 主机中手动同步到 WebDAV";
             choose.Visibility = key ? Visibility.Visible : Visibility.Collapsed;
             label.Text = key ? "私钥口令（可留空）" : "密码";
             password.Clear();
             password.Visibility = label.Visibility = methods.SelectedIndex >= passwordMethod ? Visibility.Visible : Visibility.Collapsed;
-            save.Visibility = credentials != null ? password.Visibility : Visibility.Collapsed;
+            var cardPassword = hasLegacy && legacy?.UsePrivateKeyForConnect != true &&
+                methods.SelectedIndex == passwordMethod - 1;
+            var canRemember = methods.SelectedIndex == passwordMethod || cardPassword || key && legacy == null;
+            save.Visibility = credentials != null && canRemember ? Visibility.Visible : Visibility.Collapsed;
             save.IsChecked = false;
         };
         methods.SelectedIndex = 0;
@@ -229,6 +255,9 @@ internal static class SshSessionWindows
         try
         {
             if (dialog.ShowDialog() != true || ct.IsCancellationRequested) throw new OperationCanceledException();
+            Action<string, string>? rememberCard = legacy != null && credentials != null && save.IsChecked == true
+                ? (value, verifiedPin) => SshProfileSyncCoordinator.LocalOnly(Root).RememberCardPassword(row, value, verifiedPin)
+                : null;
             if (methods.SelectedIndex < passwordMethod)
             {
                 if (hasSaved && methods.SelectedIndex == 0) return credentials!.Load(pin);
@@ -236,11 +265,12 @@ internal static class SshSessionWindows
                 source.DecryptToConnectLevel();
                 return source.UsePrivateKeyForConnect == true
                     ? new SshLogin(source.Password, SshDeviceCredentials.ReadSelectedKey(source.PrivateKey))
-                    : new SshLogin(source.Password);
+                    : new SshLogin(source.Password, rememberCardPassword: rememberCard);
             }
             return new SshLogin(password.Password, methods.SelectedIndex == keyMethod
                 ? SshDeviceCredentials.ReadSelectedKey(path!) : null,
-                rememberOnSuccess: save.IsChecked == true ? credentials : null);
+                rememberOnSuccess: save.IsChecked == true && legacy == null ? credentials : null,
+                rememberCardPassword: rememberCard);
         }
         finally { password.Clear(); }
     }

@@ -49,6 +49,14 @@ try
     try { await dav.UploadAsync(before, before.Profiles, token); throw new InvalidDataException(); }
     catch (WebDavSyncException e) when (e.StatusCode == 412) { }
 
+    stage = "read-android-password";
+    var devices = await dav.DownloadDevicesAsync(token);
+    var login = devices.Profiles.Single();
+    Require(login.Host == endpoint.Host && login.Port == port && login.Username == user && devices.CanUpdate);
+    // This SSH password is obtained only through DAV. The stdin secret is a distinct DAV credential.
+    var sshPassword = devices.Passwords[login.Id];
+    Require(sshPassword.Length > 36 && sshPassword != password);
+
     stage = "verify-host";
     var trust = new SshTrustCoordinator(new Pins());
     var verified = await trust.ResolvePinAsync(endpoint, (presented, _) =>
@@ -57,7 +65,7 @@ try
     stage = "changed-key";
     try
     {
-        using var wrong = await NativeSshSession.ConnectPasswordAsync(endpoint.Host, port, user, password,
+        using var wrong = await NativeSshSession.ConnectPasswordAsync(endpoint.Host, port, user, sshPassword,
             SshHostFingerprint.Calculate(new byte[32]), token);
         throw new InvalidDataException();
     }
@@ -65,7 +73,7 @@ try
 
     stage = "ssh-pty";
     using (var channel = await SshTerminalChannel.OpenVerifiedAsync(
-        ct => NativeSshSession.ConnectPasswordAsync(endpoint.Host, port, user, password, verified, ct), 80, 24, token))
+        ct => NativeSshSession.ConnectPasswordAsync(endpoint.Host, port, user, sshPassword, verified, ct), 80, 24, token))
     {
         await channel.ResizeAsync(105, 36, token);
         var output = new MemoryStream();
@@ -81,9 +89,12 @@ try
     }
 
     stage = "read-only-sftp";
-    using var auth = new PasswordAuthenticationMethod(user, password);
+    using var auth = new PasswordAuthenticationMethod(user, sshPassword);
     var page = await ReadOnlySftp.HomeAsync(endpoint, user, verified, auth, token);
     Require(!page.Limited && page.Items.Single() is { Name: "roundtrip.txt", Bytes: 5, Link: false, Directory: false });
+    stage = "write-windows-password";
+    var updated = new Dictionary<string, string> { [login.Id] = sshPassword + " 新 " };
+    await dav.UploadDevicesAsync(devices, new SshDeviceDocument(devices.Profiles, updated), token);
     Console.WriteLine("RDP_SSH_INTEROP_OK");
     return 0;
 }

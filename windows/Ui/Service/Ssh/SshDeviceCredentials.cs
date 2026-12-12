@@ -9,7 +9,8 @@ using _1RM.Service.Sync;
 
 namespace _1RM.Service.Ssh;
 
-internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCredentials? rememberOnSuccess = null) : IDisposable
+internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCredentials? rememberOnSuccess = null,
+    Action<string, string>? rememberCardPassword = null) : IDisposable
 {
     internal string Password { get; } = password;
     internal byte[]? Key { get; } = key;
@@ -22,7 +23,8 @@ internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCre
         try
         {
             ct.ThrowIfCancellationRequested();
-            rememberOnSuccess?.Save(this, pin);
+            if (Key == null && rememberCardPassword != null) rememberCardPassword(Password, pin);
+            else rememberOnSuccess?.Save(this, pin);
             return result;
         }
         catch
@@ -38,10 +40,12 @@ internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCre
     }
 }
 
-/// <summary>Device-only DPAPI records. Bind to account scope, immutable endpoint, username, row and verified host key.</summary>
+/// <summary>Current-user DPAPI records. A password saved before first use is pinned on verified login.</summary>
 internal sealed class SshDeviceCredentials
 {
     internal const int MaxKeyBytes = 256 * 1024;
+    internal static readonly object WriteLock = new();
+    private static ReadOnlySpan<byte> Pending => "RSP1"u8;
     private const int MaxRecord = MaxKeyBytes + 32768;
     private readonly string _file;
     private readonly byte[] _binding;
@@ -71,11 +75,26 @@ internal sealed class SshDeviceCredentials
     internal bool Exists => File.Exists(_file);
     internal void Forget()
     {
-        try { File.Delete(_file); }
+        try { lock (WriteLock) File.Delete(_file); }
         catch (DirectoryNotFoundException) { /* No local records yet. */ }
     }
 
     internal void Save(SshLogin value, string pin)
+    {
+        var bytes = Protect(value, Entropy(pin));
+        lock (WriteLock) Replace(bytes);
+    }
+
+    // A fresh device has no trusted key yet. Keep its password bound to this exact row and account.
+    // A pending record cannot be used as a fallback for a mismatched or corrupt pin-bound record.
+    internal byte[] ProtectPassword(string password, string? pin)
+    {
+        if (Strict.GetByteCount(password) is < 1 or > 4096) throw new InvalidDataException();
+        using var login = new SshLogin(password);
+        return pin == null ? [.. Pending, .. Protect(login, _binding)] : Protect(login, Entropy(pin));
+    }
+
+    private static byte[] Protect(SshLogin value, byte[] entropy)
     {
         if (value.Key is { Length: 0 or > MaxKeyBytes } || value.Password.Length > 4096 ||
             value.Key == null && value.Password.Length == 0) throw new InvalidDataException();
@@ -87,7 +106,7 @@ internal sealed class SshDeviceCredentials
             BitConverter.TryWriteBytes(plain.AsSpan(), password.Length);
             password.CopyTo(plain, 4);
             value.Key?.CopyTo(plain, 4 + password.Length);
-            encrypted = ProtectedData.Protect(plain, Entropy(pin), DataProtectionScope.CurrentUser);
+            encrypted = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser);
         }
         finally
         {
@@ -95,6 +114,12 @@ internal sealed class SshDeviceCredentials
             CryptographicOperations.ZeroMemory(plain);
         }
         if (encrypted.Length > MaxRecord) throw new InvalidDataException();
+        return encrypted;
+    }
+
+    internal void Replace(byte[]? encrypted)
+    {
+        if (encrypted == null) { Forget(); return; }
         Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
         var temp = _file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -109,13 +134,37 @@ internal sealed class SshDeviceCredentials
         finally { File.Delete(temp); }
     }
 
-    internal SshLogin Load(string pin)
+    internal byte[]? Capture()
+    {
+        try { return ReadRecord(); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    private byte[] ReadRecord()
     {
         using var input = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (input.Length is <= 0 or > MaxRecord) throw new InvalidDataException();
         var bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
-        var plain = ProtectedData.Unprotect(bytes, Entropy(pin), DataProtectionScope.CurrentUser);
+        return bytes;
+    }
+
+    internal SshLogin Load(string pin)
+    {
+        var entropy = Entropy(pin); // Validate the verified host fingerprint even for a pending record.
+        return Open(ReadRecord(), entropy);
+    }
+
+    internal SshLogin ReadForTransfer(byte[] bytes, string? pin) =>
+        Open(bytes, pin == null ? null : Entropy(pin));
+
+    private SshLogin Open(byte[] bytes, byte[]? entropy)
+    {
+        var pending = bytes.AsSpan().StartsWith(Pending);
+        if (!pending && entropy == null) throw new SshHostTrustException("The saved login requires the original host key.");
+        var plain = ProtectedData.Unprotect(pending ? bytes[Pending.Length..] : bytes,
+            pending ? _binding : entropy, DataProtectionScope.CurrentUser);
         try
         {
             if (plain.Length < 5) throw new InvalidDataException();
@@ -124,7 +173,9 @@ internal sealed class SshDeviceCredentials
                 throw new InvalidDataException();
             var password = Strict.GetString(plain, 4, size);
             if (password.Length > 4096) throw new InvalidDataException();
-            return new SshLogin(password, size + 4 == plain.Length ? null : plain[(4 + size)..]);
+            if (pending && (size == 0 || size + 4 != plain.Length)) throw new InvalidDataException();
+            return new SshLogin(password, size + 4 == plain.Length ? null : plain[(4 + size)..],
+                rememberOnSuccess: pending ? this : null);
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }

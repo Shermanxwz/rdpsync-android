@@ -21,6 +21,10 @@ class SshCredentialUnavailable : IOException("The saved SSH credential could not
 /** Device-only storage, excluded from backup and separate from profile sync. Call off the UI thread. */
 class LocalSshCredentialStore(context: Context) {
     private val dir = File(context.noBackupFilesDir, "ssh-secrets")
+    internal fun <T> withPasswordBatch(operation: (SshPasswordBatch) -> T): T = synchronized(lock) {
+        operation(SshPasswordBatch(::load, ::save, ::forget))
+    }
+
     fun save(id: UUID, auth: SshAuth) = checked {
         synchronized(lock) {
             check(dir.isDirectory || dir.mkdirs())

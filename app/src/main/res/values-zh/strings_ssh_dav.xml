@@ -17,4 +17,17 @@
     <string name="ssh_dav_no_etag">WebDAV 未提供强 ETag，未尝试更新。</string>
     <string name="ssh_dav_uncertain">远端写入可能已完成，但未能核实。请先检查 WebDAV，再决定是否重试。</string>
     <string name="ssh_dav_failed">SSH 主机资料同步失败，请检查 HTTPS WebDAV 设置。</string>
+    <string name="ssh_dav_passwords">含 SSH 密码（WebDAV 明文）</string>
+    <string name="ssh_dav_password_title">同步 SSH 主机和密码？</string>
+    <string name="ssh_dav_password_warning">本机共 %1$d 台主机。能读取此文件的人可查看明文密码。私钥、私钥口令和指纹信任记录仅留在本机。</string>
+    <string name="ssh_dav_merge">双向合并，优先本机，补齐缺少的密码</string>
+    <string name="ssh_dav_upload">上传并覆盖整个远端文件，移除仅在远端的主机和密码</string>
+    <string name="ssh_dav_download">下载并更新同一主机的资料和密码，保留其他本机主机和私钥</string>
+    <string name="ssh_dav_password_done">SSH 含密码同步完成。</string>
+    <string name="ssh_dav_password_result">文件含 %1$d 个密码，本机更新 %2$d 个，跳过 %3$d 个已有私钥的主机。</string>
+    <string name="ssh_dav_missing">远端没有 SSH 含密码文件，请先从已有密码的设备上传。</string>
+    <string name="ssh_dav_locked">无法读取或保存本机 SSH 凭据，请检查后重试。</string>
+    <string name="ssh_dav_key_in_use">该主机已保存私钥。如需更换，请在「登录凭据」中改用密码。</string>
+    <string name="ssh_dav_too_long">密码不能超过 4096 个 UTF-8 字节。</string>
+    <string name="ssh_dav_edit_hint">选填，留空保留原凭据。保存后可在 WebDAV 选择含密码同步。</string>
 </resources>
