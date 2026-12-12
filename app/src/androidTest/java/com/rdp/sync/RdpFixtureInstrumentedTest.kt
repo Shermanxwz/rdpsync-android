@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Handler
@@ -412,14 +413,15 @@ class RdpFixtureInstrumentedTest {
             assertTrue("Sample must be below the prior compact remote framebuffer", newRegionY >= compactHeight)
             measurements.put("fullscreen_new_region_exact_rgb", assertFullscreenBackgroundOutsideHandle(newRegionX, newRegionY)
                 .put("prior_remote_height", compactHeight))
-            screenshot("04f-landscape-true-fullscreen")
+            assertTrue("Reference landscape must be immersive", systemTransientPolicy().showing.isEmpty())
+            val firstLandscape = screenshot("04f-landscape-true-fullscreen")
             repeat(2) {
                 rotateThroughSessionMenu(landscape = false, fullscreen = true, requireIme = false)
                 rotateThroughSessionMenu(landscape = true, fullscreen = true, requireIme = false)
             }
             exerciseFullscreenMenuBack(beforeRotateGeneration, beforeRotateSessionId, beforeRotateDesktopPid)
             exerciseTransientSystemBars(fullscreenWidth, fullscreenHeight, beforeRotateGeneration,
-                beforeRotateSessionId, beforeRotateDesktopPid)
+                beforeRotateSessionId, beforeRotateDesktopPid, firstLandscape)
             exerciseImePreservingRemoteSession(fullscreenWidth, fullscreenHeight, beforeRotateGeneration,
                 beforeRotateSessionId, beforeRotateDesktopPid, desktopBounds().getInt("height"))
             useBorderedToolbar()
@@ -703,7 +705,9 @@ class RdpFixtureInstrumentedTest {
         measurements.put("fullscreen_menu_back_dismissed_without_session_or_input_change", true)
     }
 
-    private fun exerciseTransientSystemBars(width: Int, height: Int, generation: Long, sessionId: String, pid: Int) {
+    private fun exerciseTransientSystemBars(
+        width: Int, height: Int, generation: Long, sessionId: String, pid: Int, firstLandscape: File,
+    ) {
         val bounds = desktopBounds()
         val x = bounds.getInt("window_left") + bounds.getInt("window_width") / 2f
         val top = bounds.getInt("window_top") + 1f
@@ -736,6 +740,10 @@ class RdpFixtureInstrumentedTest {
                 Rect(left, bottom - navigation.bottom, right, bottom)).filterNot { it.isEmpty }
         }
         assertFalse("Actual top system bar region must be measurable", statusRegion.isEmpty)
+        // Rotation can resample the edges of the remote RGB markers. A repaint may restore
+        // the exact earlier rendering. Keep both hidden references from before the swipe.
+        val firstShot = requireNotNull(BitmapFactory.decodeFile(firstLandscape.absolutePath))
+        val firstStatus = try { pixelsIn(firstShot, statusRegion) } finally { firstShot.recycle() }
         val baselineShot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         val baselineStatus = pixelsIn(baselineShot, statusRegion)
         val baselineNavigation = navigationRegions.map { pixelsIn(baselineShot, it) }
@@ -823,7 +831,11 @@ class RdpFixtureInstrumentedTest {
             val policy = systemTransientPolicy()
             val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
             val screenshotAt = SystemClock.elapsedRealtime()
-            val statusDiff = changedPixels(pixelsIn(shot, statusRegion), baselineStatus, statusRegion, exclusions)
+            val statusPixels = pixelsIn(shot, statusRegion)
+            val immediateDiff = changedPixels(statusPixels, baselineStatus, statusRegion, exclusions)
+            val firstDiff = changedPixels(statusPixels, firstStatus, statusRegion, exclusions)
+            // Compare whole regions. Mixing pixels from the two frames cannot satisfy this check.
+            val statusDiff = minOf(immediateDiff, firstDiff)
             val navigationDiff = navigationRegions.indices.sumOf { i ->
                 changedPixels(pixelsIn(shot, navigationRegions[i]), baselineNavigation[i], navigationRegions[i], exclusions)
             }
@@ -843,6 +855,7 @@ class RdpFixtureInstrumentedTest {
             observations.put(systemBarVisibility().put("observation_started_ms", started)
                 .put("screenshot_elapsed_ms", screenshotAt).put("policy_section", policy.section)
                 .put("policy_transient_types", JSONArray(policy.showing.toList()))
+                .put("status_vs_before_swipe", immediateDiff).put("status_vs_first_landscape", firstDiff)
                 .put("status_region_changed_pixels", statusDiff).put("navigation_region_changed_pixels", navigationDiff)
                 .put("client_width", RdpConnector.getWidth()).put("client_height", RdpConnector.getHeight())
                 .put("server_width", server.getInt("width")).put("server_height", server.getInt("height"))
@@ -856,7 +869,7 @@ class RdpFixtureInstrumentedTest {
         }
         measurements.put("transient_system_bar_reveal_verified", true)
         val hideDeadline = SystemClock.elapsedRealtime() + 12_000
-        waitFor("transient system policy clears and exact original bar-region pixels return", 12_000) {
+        waitFor("transient policy clears and bar regions exactly match hidden reference pixels", 12_000) {
             val (policy, statusDiff, navigationDiff) = observe()
             SystemClock.elapsedRealtime() <= hideDeadline && policy.showing.isEmpty() && statusDiff == 0 && navigationDiff == 0
         }
@@ -1796,10 +1809,13 @@ class RdpFixtureInstrumentedTest {
         assertTrue("Classic fixture must decode no GFX commands: $diag", diag.contains("gfx-decoded-commands=0\n"))
     }
     private fun assertColor(x: Int, y: Int, expected: Int) = waitFor("exact RGB pixel $x,$y") { colorAt(x, y)?.let { sameColor(it, expected) } == true }
-    private fun screenshot(name: String) {
-        val shot = instrumentation.uiAutomation.takeScreenshot()
-        File(evidence, "$keyboardScreenshotPrefix$name.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        shot.recycle()
+    private fun screenshot(name: String): File {
+        val file = File(evidence, "$keyboardScreenshotPrefix$name.png")
+        val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            file.outputStream().use { check(shot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { shot.recycle() }
+        return file
     }
     private fun waitFor(description: String, timeout: Long = 15_000, predicate: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeout
