@@ -81,6 +81,20 @@ jobs:
             -o "$env:RUNNER_TEMP\publish\RdpSync-win-x64"
           Get-ChildItem "$env:RUNNER_TEMP\publish\RdpSync-win-x64"
 
+      - name: Package self-contained win-x64 portable zip and SHA-256
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:RUNNER_TEMP "publish\RdpSync-win-x64"
+          $distDir = Join-Path $env:RUNNER_TEMP "dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          $zipName = "RdpSync-v1.5.0-win-x64-portable.zip"
+          $zipPath = Join-Path $distDir $zipName
+          $shaPath = Join-Path $distDir "$zipName.sha256"
+          Compress-Archive -Path (Join-Path $publishDir "*") -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -LiteralPath $shaPath -Encoding ascii -NoNewline
+          Write-Host ("Packaged {0} ({1} bytes) sha256={2}" -f $zipName, (Get-Item $zipPath).Length, $hash)
+
       - name: Ensure the disposable Windows runner has the WebView2 Runtime
         shell: pwsh
         run: |
@@ -177,3 +191,11 @@ jobs:
             ${{ runner.temp }}/rdpsync-e2e-report/04-home-cards-light.png
             ${{ runner.temp }}/rdpsync-e2e-report/05-rdp-tabwindow-live.png
           if-no-files-found: warn
+      - name: Upload Windows portable release zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rdpsync-windows-portable-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/dist/RdpSync-v1.5.0-win-x64-portable.zip
+            ${{ runner.temp }}/dist/RdpSync-v1.5.0-win-x64-portable.zip.sha256
+          if-no-files-found: error
