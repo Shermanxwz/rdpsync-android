@@ -313,8 +313,23 @@ namespace _1RM.Service.SelfTest
                     Ensure(profiles.Hosts.Items.Count == 1 && profiles.TerminalButton.IsEnabled &&
                         profiles.SftpButton.IsEnabled && profiles.Address.IsReadOnly,
                         "SSH profile creation must enable the native actions and freeze the identity.");
+                    void CheckEditorActions()
+                    {
+                        var viewport = (FrameworkElement)profiles.Content;
+                        var actions = profiles.EditorActions;
+                        var bounds = actions.TransformToAncestor(viewport).TransformBounds(new Rect(actions.RenderSize));
+                        Ensure(actions.IsVisible && profiles.LocalActions.IsVisible && bounds.Height > 0 &&
+                            bounds.Left >= -1 && bounds.Top >= -1 && bounds.Right <= viewport.ActualWidth + 1 &&
+                            bounds.Bottom <= viewport.ActualHeight + 1 && profiles.EditorFields.ViewportHeight > 0,
+                            "SSH actions must stay visible below the scrollable fields.");
+                    }
                     await WaitUiSettledAsync(150);
+                    CheckEditorActions();
                     CaptureWindowPng(profiles, Path.Combine(fullReportDir, "07-ssh-profile-editor.png"));
+                    profiles.Width = profiles.MinWidth;
+                    profiles.Height = profiles.MinHeight;
+                    await WaitUiSettledAsync(150);
+                    CheckEditorActions();
                     profiles.HostName.Text = "Uncommitted draft";
                     Ensure(!profiles.SyncButton.IsEnabled && !profiles.IncludePasswords.IsEnabled &&
                         !profiles.Search.IsEnabled && !profiles.Hosts.IsEnabled && !profiles.ScopeButton.IsEnabled &&
@@ -327,7 +342,8 @@ namespace _1RM.Service.SelfTest
                     Ensure(profiles.Hosts.Items.Count == 0, "SSH filter must remove non-matches.");
                     profiles.Search.Text = "test";
                     Ensure(profiles.Hosts.Items.Count == 1, "SSH tag search must restore the fixture.");
-                    steps.Add(new JObject { ["step"] = "07-ssh-profile-editor", ["ok"] = true });
+                    steps.Add(new JObject { ["step"] = "07-ssh-profile-editor", ["ok"] = true,
+                        ["actionsFitDefaultAndMinimumSize"] = true });
                 }
                 finally
                 {

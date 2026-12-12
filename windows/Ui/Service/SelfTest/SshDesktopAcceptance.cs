@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -41,9 +42,17 @@ internal static class SshDesktopAcceptance
             var pins = new SshLocalHostPins(Path.Combine(root.FullName, "pins"));
             // Render both modal layouts against an isolated fixture, without clicking a real server prompt.
             var old = SshHostFingerprint.Calculate(new byte[] { 11, 15 });
+            foreach (var locale in new[] { "en-US", "zh-CN" })
             foreach (var previous in new string?[] { null, old })
             {
-                var review = SshFingerprintDialog.Create(terminal, new SshHostKeyChallenge(endpoint, "SSH", pin, previous), ct);
+                var original = CultureInfo.CurrentUICulture;
+                Window review;
+                try
+                {
+                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                    review = SshFingerprintDialog.Create(terminal, new SshHostKeyChallenge(endpoint, "SSH", pin, previous), ct);
+                }
+                finally { CultureInfo.CurrentUICulture = original; }
                 review.ShowInTaskbar = false;
                 bool clicked = false;
                 review.ContentRendered += (_, _) =>
@@ -53,12 +62,14 @@ internal static class SshDesktopAcceptance
                     var buttons = panel.Children.OfType<StackPanel>().Single().Children.OfType<Button>();
                     var accept = buttons.Single(b => !b.IsCancel);
                     if (!values.Contains(pin) || (previous != null && !values.Contains(previous)) ||
-                        panel.Children.OfType<TextBox>().Any() || !accept.IsEnabled)
+                        panel.Children.OfType<TextBox>().Any() || !accept.IsEnabled ||
+                        !ReferenceEquals(accept.Style, review.FindResource("TopPrimaryPillButtonStyle")) ||
+                        !ReferenceEquals(review.Background, review.FindResource("RsBackgroundBrush")))
                     {
                         review.DialogResult = false;
                         return;
                     }
-                    captureReview(review, previous != null);
+                    if (locale == "zh-CN") captureReview(review, previous != null);
                     clicked = true;
                     accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 };

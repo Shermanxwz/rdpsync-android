@@ -51,7 +51,7 @@
         <Style x:Key="Hint" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource RsTextSecondaryBrush}"/>
-            <Setter Property="Margin" Value="0,10,0,5"/>
+            <Setter Property="Margin" Value="0,7,0,4"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
     </Window.Resources>
@@ -65,12 +65,47 @@
                 <Button x:Name="ScopeButton" Content="账号资料库" Click="SwitchScope"/>
                 <Button x:Name="CopyButton" Content="导入本机" Click="ImportLocal" Visibility="Collapsed"
                         ToolTip="将本机主机复制到此账号的资料库，勾选“含密码”可同时更新密码"/>
-                <ComboBox x:Name="SyncMode" SelectedIndex="0" Margin="0,0,12,0" Padding="8,6"
-                          MinWidth="120" VerticalContentAlignment="Center" AutomationProperties.Name="SSH 同步方式">
-                    <ComboBoxItem Content="双向合并"/>
-                    <ComboBoxItem Content="上传覆盖"/>
-                    <ComboBoxItem Content="下载更新"/>
-                </ComboBox>
+                <ListBox x:Name="SyncMode" SelectedIndex="0" Margin="0,0,14,0" VerticalAlignment="Center"
+                         Background="{DynamicResource RsBackgroundBrush}" BorderThickness="0"
+                         KeyboardNavigation.DirectionalNavigation="Contained" AutomationProperties.Name="SSH 同步方式"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="Foreground" Value="{DynamicResource RsTextSecondaryBrush}"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Segment" Background="{DynamicResource RsCardBrush}"
+                                                BorderBrush="{DynamicResource RsBorderBrush}" BorderThickness="1"
+                                                CornerRadius="8" Padding="11,8" Margin="2,0">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Segment" Property="Background" Value="{DynamicResource RsCardHoverBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Segment" Property="Background" Value="{DynamicResource RsPrimaryContainerBrush}"/>
+                                                <Setter TargetName="Segment" Property="BorderBrush" Value="{DynamicResource RsPrimaryBrush}"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource RsOnPrimaryContainerBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="Segment" Property="Opacity" Value="0.55"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBoxItem Content="双向合并"/>
+                    <ListBoxItem Content="上传覆盖"/>
+                    <ListBoxItem Content="下载更新"/>
+                </ListBox>
                 <CheckBox x:Name="IncludePasswords" Content="含密码" VerticalAlignment="Center" Margin="0,0,12,0"
                           Foreground="{DynamicResource RsTextPrimaryBrush}" ToolTip="使用独立的 WebDAV 明文密码文件"/>
                 <Button x:Name="SyncButton" Style="{StaticResource Accent}" Content="同步" Click="Sync" ToolTip="与 WebDAV 同步"/>
@@ -134,60 +169,65 @@
             </DockPanel>
             <Border Grid.Column="2" Background="{DynamicResource RsCardBrush}" BorderBrush="{DynamicResource RsBorderBrush}"
                     CornerRadius="12" BorderThickness="1" Padding="18,15">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="0,0,6,0">
-                        <DockPanel>
-                            <StackPanel x:Name="OrderButtons" Orientation="Horizontal" DockPanel.Dock="Right">
-                                <Button Content="↑" ToolTip="上移" Click="MoveUp" Padding="10,3"/>
-                                <Button Content="↓" ToolTip="下移" Click="MoveDown" Padding="10,3"/>
-                            </StackPanel>
-                            <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        </DockPanel>
-                        <TextBlock Text="名称" Style="{StaticResource Hint}"/>
-                        <TextBox x:Name="HostName" MaxLength="128" AutomationProperties.Name="名称"/>
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="98"/></Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,12,0">
-                                <TextBlock Text="主机地址" Style="{StaticResource Hint}"/>
-                                <TextBox x:Name="Address" MaxLength="253" AutomationProperties.Name="主机地址"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="端口" Style="{StaticResource Hint}"/>
-                                <TextBox x:Name="Port" MaxLength="5" AutomationProperties.Name="端口"/>
-                            </StackPanel>
-                        </Grid>
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,12,0">
-                                <TextBlock Text="用户名" Style="{StaticResource Hint}"/>
-                                <TextBox x:Name="Username" MaxLength="128" AutomationProperties.Name="用户名"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="分组" Style="{StaticResource Hint}"/>
-                                <TextBox x:Name="GroupInput" MaxLength="128" AutomationProperties.Name="分组"/>
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock x:Name="PasswordHint" Text="登录密码（选填）" Style="{StaticResource Hint}"/>
-                        <PasswordBox x:Name="LoginPassword" MinHeight="33" Padding="8,5"
-                                     Background="{DynamicResource RsSurfaceHighBrush}" Foreground="{DynamicResource RsTextPrimaryBrush}"
-                                     BorderBrush="{DynamicResource RsBorderBrush}" AutomationProperties.Name="SSH 登录密码"/>
-                        <TextBlock Text="标签（用逗号分隔）" Style="{StaticResource Hint}"/>
-                        <TextBox x:Name="Tags" MaxLength="2200" AutomationProperties.Name="标签"/>
-                        <TextBlock x:Name="IdentityHint" Style="{StaticResource Hint}" Margin="0,10,0,14"/>
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,2">
+                        <StackPanel x:Name="OrderButtons" Orientation="Horizontal" DockPanel.Dock="Right">
+                            <Button Content="↑" ToolTip="上移" Click="MoveUp" Padding="10,3"/>
+                            <Button Content="↓" ToolTip="下移" Click="MoveDown" Padding="10,3"/>
+                        </StackPanel>
+                        <TextBlock x:Name="Heading" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="IdentityHint" Style="{StaticResource Hint}" Margin="12,0,6,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" x:Name="EditorActions" Margin="0,12,0,0">
                         <WrapPanel>
                             <Button Content="保存" Click="SaveHost"/>
                             <Button x:Name="DiscardButton" Content="放弃修改" Click="Discard" Visibility="Collapsed"/>
                             <Button x:Name="TerminalButton" Content="打开终端" Style="{StaticResource Accent}" Click="Connect"/>
                             <Button x:Name="SftpButton" Content="SFTP" ToolTip="查看主目录" Click="Browse"/>
                         </WrapPanel>
-                        <WrapPanel x:Name="LocalActions" Margin="0,10,0,0">
+                        <WrapPanel x:Name="LocalActions" Margin="0,8,0,0">
                             <Button Content="其他凭据…" Click="SelectLogin"/>
                             <Button Content="清除凭据" Click="ForgetLogin"/>
                             <Button Content="重置指纹" Click="ForgetPin"/>
                             <Button Content="删除主机" Click="DeleteHost" Foreground="{DynamicResource RsOnErrorContainerBrush}" Background="{DynamicResource RsErrorContainerBrush}"/>
                         </WrapPanel>
                     </StackPanel>
-                </ScrollViewer>
+                    <ScrollViewer x:Name="EditorFields" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock Text="名称" Style="{StaticResource Hint}"/>
+                            <TextBox x:Name="HostName" MaxLength="128" AutomationProperties.Name="名称"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="98"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="主机地址" Style="{StaticResource Hint}"/>
+                                    <TextBox x:Name="Address" MaxLength="253" AutomationProperties.Name="主机地址"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="端口" Style="{StaticResource Hint}"/>
+                                    <TextBox x:Name="Port" MaxLength="5" AutomationProperties.Name="端口"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="用户名" Style="{StaticResource Hint}"/>
+                                    <TextBox x:Name="Username" MaxLength="128" AutomationProperties.Name="用户名"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="分组" Style="{StaticResource Hint}"/>
+                                    <TextBox x:Name="GroupInput" MaxLength="128" AutomationProperties.Name="分组"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="PasswordHint" Text="登录密码（选填）" Style="{StaticResource Hint}"/>
+                            <PasswordBox x:Name="LoginPassword" MinHeight="33" Padding="8,5"
+                                         Background="{DynamicResource RsBackgroundBrush}" Foreground="{DynamicResource RsTextPrimaryBrush}"
+                                         CaretBrush="{DynamicResource RsPrimaryBrush}" BorderBrush="{DynamicResource RsBorderBrush}" AutomationProperties.Name="SSH 登录密码"/>
+                            <TextBlock Text="标签（用逗号分隔）" Style="{StaticResource Hint}"/>
+                            <TextBox x:Name="Tags" MaxLength="2200" AutomationProperties.Name="标签"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
             </Border>
         </Grid>
         <TextBlock x:Name="Status" Grid.Row="2" Style="{StaticResource Hint}" Margin="0,12,0,0" MinHeight="18"
