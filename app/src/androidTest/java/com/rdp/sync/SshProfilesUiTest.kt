@@ -45,33 +45,42 @@ class SshProfilesUiTest {
         compose.onNodeWithTag("ssh_host_username").performTextInput("fixture")
         compose.onNodeWithTag("ssh_save_host").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("ssh_status").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText("SSH  ·  " + name))
-        compose.onNodeWithText("SSH  ·  " + name).assertExists()
+        compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText(name))
+        compose.onNodeWithText(name).assertExists()
         compose.onNodeWithContentDescription(label(R.string.ssh_hosts_back)).performClick()
         open()
-        compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText("SSH  ·  " + name))
-        compose.onNodeWithText("SSH  ·  " + name).assertExists()
-        compose.onNodeWithText("fixture @ [fixture.invalid]:22").assertExists()
-        // The preview is an explicit second step. Cancel without creating an SSH attempt or key prompt.
-        compose.onNodeWithContentDescription(label(R.string.ssh_terminal_label)).performScrollTo().performClick()
-        compose.onNodeWithTag("ssh_terminal_confirm").assertExists()
-        compose.onNodeWithText(label(R.string.ssh_terminal_endpoint).format("fixture", "fixture.invalid", 22)).assertExists()
-        compose.onNodeWithTag("ssh_terminal_review_cancel").performClick()
-        compose.onNodeWithTag("ssh_terminal_preview").assertDoesNotExist()
+        compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText(name))
+        compose.onNodeWithText(name).assertExists()
+        compose.onNodeWithText("fixture.invalid").assertExists()
+        compose.onNodeWithText(":22").assertExists()
+        compose.onNodeWithContentDescription(label(R.string.sync)).performClick()
+        compose.onNodeWithText(label(R.string.sync_upload)).assertExists()
+        compose.onNodeWithText(label(R.string.sync_download)).assertExists()
+        compose.onNodeWithText(label(R.string.sync_merge)).performClick()
+        // An unconfigured account opens the same settings dialog as the RDP screen.
+        compose.onNodeWithText(label(R.string.cancel)).performClick()
+        compose.onNodeWithText("rdpsync_ssh_profiles.json", substring = true).assertDoesNotExist()
+        // A host without credentials goes straight to login. No preview or connection attempt.
+        fun cancelLogin() {
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("ssh_auth_method").fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithText(label(R.string.ssh_hosts_save_continue)).assertExists()
+            compose.onNodeWithText(label(R.string.ssh_hosts_forget)).assertDoesNotExist()
+            compose.onNodeWithTag("ssh_terminal_confirm").assertDoesNotExist()
+            compose.onNodeWithTag("sftp_confirm_browse").assertDoesNotExist()
+            compose.onNodeWithTag("ssh_fingerprint_confirm").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.ssh_hosts_cancel)).performClick()
+        }
+        compose.onNodeWithText(name).performClick()
+        cancelLogin()
         compose.onNodeWithContentDescription(label(R.string.sftp_open_preview)).performScrollTo().performClick()
-        compose.onNodeWithTag("sftp_confirm_browse").assertExists()
-        compose.onNodeWithText(label(R.string.sftp_target).format("fixture", "fixture.invalid", 22)).assertExists()
-        compose.onNodeWithTag("sftp_browse_error").assertDoesNotExist()
-        compose.onNodeWithTag("sftp_close_preview").performClick()
-        compose.onNodeWithTag("sftp_directory_preview").assertDoesNotExist()
-        compose.onNodeWithTag("ssh_fingerprint_confirm").assertDoesNotExist()
+        cancelLogin()
 
         val store = LocalSshProfiles(compose.activity.applicationContext)
         val other = name + " second"
         fun names() = store.list().map { it.name }
         fun menuForOther() {
             val list = compose.onNodeWithTag("ssh_profiles_list")
-            list.performScrollToNode(hasText("SSH  ·  " + other))
+            list.performScrollToNode(hasText(other))
             compose.onNodeWithContentDescription(label(R.string.ssh_host_actions).format(other))
                 .performScrollTo().performClick()
         }
@@ -87,12 +96,17 @@ class SshProfilesUiTest {
         val credentials = LocalSshCredentialStore(compose.activity.applicationContext)
         val login = credentials.load(id) as SshAuth.Password
         try { check(login.bytes.decodeToString() == password) } finally { login.bytes.fill(0) }
-        menuForOther()
-        compose.onNodeWithText(label(R.string.ssh_move_up)).performClick()
+        compose.onNodeWithContentDescription(label(R.string.reorder_devices)).performClick()
+        fun move(labelId: Int) {
+            compose.onNodeWithTag("ssh_profiles_list").performScrollToNode(hasText(other))
+            compose.onNodeWithContentDescription(label(labelId).format(other)).performScrollTo().performClick()
+        }
+        move(R.string.reorder_move_up)
         compose.waitUntil(10_000) { names() == listOf(other, name) }
-        menuForOther()
-        compose.onNodeWithText(label(R.string.ssh_move_down)).performClick()
+        compose.waitForIdle()
+        move(R.string.reorder_move_down)
         compose.waitUntil(10_000) { names() == listOf(name, other) }
+        compose.onNodeWithContentDescription(label(R.string.reorder_done)).performClick()
         menuForOther()
         compose.onNodeWithText(label(R.string.delete)).performClick()
         compose.onNodeWithTag("ssh_delete_cancel").performClick()
@@ -104,7 +118,7 @@ class SshProfilesUiTest {
         check(credentials.load(id) == null)
         compose.onNodeWithContentDescription(label(R.string.ssh_hosts_back)).performClick()
         open()
-        compose.onNodeWithText("SSH  ·  " + other).assertDoesNotExist()
+        compose.onNodeWithText(other).assertDoesNotExist()
         check(names() == listOf(name))
     }
 }

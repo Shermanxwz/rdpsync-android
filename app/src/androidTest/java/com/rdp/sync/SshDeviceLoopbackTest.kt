@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: MIT
 package com.rdp.sync
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rdp.sync.network.ssh.*
+import com.rdp.sync.ui.screens.SshHostKeyDialog
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -14,12 +23,44 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Real Android crypto, known-host persistence, PTY grid, resize and read-only directory listing. */
 @RunWith(AndroidJUnit4::class)
 class SshDeviceLoopbackTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun reviewKey(prompt: HostPinPrompt) {
+        val shown = mutableStateOf<HostPinPrompt?>(prompt)
+        val approved = mutableListOf<HostPinPrompt>()
+        compose.setContent {
+            shown.value?.let { current ->
+                SshHostKeyDialog(current, busy = false, onCancel = { shown.value = null }) {
+                    approved.add(current)
+                    shown.value = null
+                }
+            }
+        }
+        fun accept() {
+            compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            compose.onNodeWithTag("ssh_fingerprint_confirm").assertIsEnabled().performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("ssh_fingerprint_confirm").assertDoesNotExist()
+        }
+        accept()
+        assertEquals(listOf(prompt), approved)
+        // Exercise the changed-key layout without persisting the synthetic replacement.
+        val replacement = prompt.copy(previousFingerprint = prompt.presentedFingerprint,
+            presentedFingerprint = "SHA256:" + "A".repeat(43))
+        compose.runOnIdle { shown.value = replacement }
+        compose.onNodeWithText(prompt.presentedFingerprint, substring = true).assertExists()
+        compose.onNodeWithText(replacement.presentedFingerprint, substring = true).assertExists()
+        accept()
+        assertEquals(listOf(prompt, replacement), approved)
+    }
+
     @Test fun verifiedTerminalAndSftpWithDeviceKeystore() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableSsh") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -45,6 +86,7 @@ class SshDeviceLoopbackTest {
                 }
                 assertFalse(required.prompt.changed)
                 assertTrue("Independent host fingerprint mismatch", expected == required.prompt.presentedFingerprint)
+                reviewKey(required.prompt)
                 assertTrue(transport.trustDisplayedPin(required.prompt))
                 assertTrue(LocalSshHostPins(context).read(endpoint) == expected)
 

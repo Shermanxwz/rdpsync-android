@@ -6,6 +6,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using _1RM.View.Ssh;
 using _1RM.Service.Ssh;
 using _1RM.Service.Sync;
 using _1RM.View.Host.ProtocolHosts;
@@ -37,6 +39,30 @@ internal static class SshDesktopAcceptance
             var row = new SshProfileWire(Guid.NewGuid().ToString("D"), "Desktop fixture", host, port, "fixture",
                 "", Array.Empty<string>(), "", "", 0);
             var pins = new SshLocalHostPins(Path.Combine(root.FullName, "pins"));
+            // Render both modal layouts against an isolated fixture, without clicking a real server prompt.
+            var old = SshHostFingerprint.Calculate(new byte[] { 11, 15 });
+            foreach (var previous in new string?[] { null, old })
+            {
+                var review = SshFingerprintDialog.Create(terminal, new SshHostKeyChallenge(endpoint, "SSH", pin, previous), ct);
+                review.ShowInTaskbar = false;
+                bool clicked = false;
+                review.ContentRendered += (_, _) =>
+                {
+                    var panel = (StackPanel)review.Content;
+                    var values = panel.Children.OfType<TextBlock>().Select(block => block.Text).ToArray();
+                    var buttons = panel.Children.OfType<StackPanel>().Single().Children.OfType<Button>();
+                    var accept = buttons.Single(b => !b.IsCancel);
+                    if (!values.Contains(pin) || (previous != null && !values.Contains(previous)) ||
+                        panel.Children.OfType<TextBox>().Any() || !accept.IsEnabled)
+                    {
+                        review.DialogResult = false;
+                        return;
+                    }
+                    clicked = true;
+                    accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                };
+                if (review.ShowDialog() != true || !clicked) throw new InvalidDataException();
+            }
             pins.SaveFirst(endpoint, pin);
             var store = new SshDeviceCredentials(Path.Combine(root.FullName, "login"), "desktop-fixture", row);
             int requests = 0;
@@ -44,8 +70,10 @@ internal static class SshDesktopAcceptance
             {
                 token.ThrowIfCancellationRequested();
                 if (verified != pin) throw new InvalidDataException();
-                return Task.FromResult(Interlocked.Increment(ref requests) == 1
-                    ? new SshLogin(secret!, rememberOnSuccess: store) : store.Load(verified));
+                if (Interlocked.Increment(ref requests) == 1)
+                    return Task.FromResult(new SshLogin(secret!, rememberOnSuccess: store));
+                return terminal.Dispatcher.InvokeAsync(() =>
+                    SshSessionWindows.ResolveLogin(terminal, row.Name, verified, store, null, row, token, false)).Task;
             });
 
             using var channel = await SshTerminalChannel.OpenVerifiedAsync(client.TerminalAsync, 96, 24, ct);
@@ -74,7 +102,7 @@ internal static class SshDesktopAcceptance
             store.Forget();
             return new JObject { ["step"] = "08-windows-ssh-loopback", ["ok"] = true,
                 ["acknowledgedFrames"] = acknowledged, ["terminalResized"] = true,
-                ["verifiedSftpEntry"] = true, ["usedSavedLogin"] = true };
+                ["verifiedSftpEntry"] = true, ["usedSavedLogin"] = true, ["singleClickTrust"] = true };
         }
         finally { root.Delete(recursive: true); }
     }

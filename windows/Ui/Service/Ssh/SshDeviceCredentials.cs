@@ -10,13 +10,13 @@ using _1RM.Service.Sync;
 namespace _1RM.Service.Ssh;
 
 internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCredentials? rememberOnSuccess = null,
-    Action<string, string>? rememberCardPassword = null) : IDisposable
+    Action<string, string>? rememberCardPassword = null, Action<SshLogin, string>? rebindSaved = null) : IDisposable
 {
     internal string Password { get; } = password;
     internal byte[]? Key { get; } = key;
     internal string? Passphrase => Password.Length == 0 ? null : Password;
     // A failed, cancelled or unverified attempt must not replace a working local login.
-    internal async Task<T> AuthenticateAsync<T>(string pin, Func<Task<T>> open, CancellationToken ct)
+    internal async Task<T> AuthenticateAsync<T>(string pin, Func<Task<T>> open, CancellationToken ct, bool changedKey = false)
     {
         ct.ThrowIfCancellationRequested();
         var result = await open().ConfigureAwait(false);
@@ -24,7 +24,8 @@ internal sealed class SshLogin(string password, byte[]? key = null, SshDeviceCre
         {
             ct.ThrowIfCancellationRequested();
             if (Key == null && rememberCardPassword != null) rememberCardPassword(Password, pin);
-            else rememberOnSuccess?.Save(this, pin);
+            else if (rememberOnSuccess != null) rememberOnSuccess.Save(this, pin);
+            else if (changedKey) rebindSaved?.Invoke(this, pin);
             return result;
         }
         catch
@@ -175,7 +176,15 @@ internal sealed class SshDeviceCredentials
             if (password.Length > 4096) throw new InvalidDataException();
             if (pending && (size == 0 || size + 4 != plain.Length)) throw new InvalidDataException();
             return new SshLogin(password, size + 4 == plain.Length ? null : plain[(4 + size)..],
-                rememberOnSuccess: pending ? this : null);
+                rememberOnSuccess: pending ? this : null,
+                rebindSaved: (value, newPin) =>
+                {
+                    lock (WriteLock)
+                    {
+                        // Do not resurrect a login cleared or edited while the user reviewed the change.
+                        if (Capture() is { } current && current.AsSpan().SequenceEqual(bytes)) Save(value, newPin);
+                    }
+                });
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }

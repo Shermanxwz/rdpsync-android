@@ -88,7 +88,7 @@ class CrossClientLoopbackTest {
             val local = SshLocalSyncState().withProfiles(listOf(login))
             val exporter = SshPasswordBatch({ SshAuth.Password(sshSecret.toByteArray()) },
                 { _, _ -> error("Unexpected local change") }, { error("Unexpected deletion") })
-            assertTrue(syncSshPasswords(local, dav, SshPasswordSyncMode.UPLOAD, exporter) { catalog ->
+            assertTrue(syncSshPasswords(local, dav, SshSyncMode.UPLOAD, exporter) { catalog ->
                 assertFalse(catalog.decodeToString().contains(sshSecret))
             }.uploaded)
             val staleDevices = dav.loadDevices()
@@ -140,7 +140,7 @@ class CrossClientLoopbackTest {
                 check(id.toString() == login.id)
                 restored = (value as SshAuth.Password).bytes.copyOf()
             }, { error("Unexpected deletion") })
-            val received = syncSshPasswords(SshLocalSyncState(), dav, SshPasswordSyncMode.DOWNLOAD, importer) {
+            val received = syncSshPasswords(SshLocalSyncState(), dav, SshSyncMode.DOWNLOAD, importer) {
                 assertFalse(it.decodeToString().contains(sshSecret))
             }
             assertEquals(login, received.profiles.single())

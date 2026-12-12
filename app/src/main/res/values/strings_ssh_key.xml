@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ssh_hosts_credential_local_help">Passwords can be synced with WebDAV when you select Include SSH passwords. Private keys and passphrases stay on this device.</string>
+    <string name="ssh_hosts_credential_local_help">WebDAV can sync passwords. Private keys stay on this device.</string>
     <string name="ssh_hosts_credential_needed">Set up a password or private key to test this host.</string>
-    <string name="ssh_hosts_credential_saved">Login saved. Select Include SSH passwords in WebDAV to sync a password.</string>
+    <string name="ssh_hosts_credential_saved">Login saved.</string>
     <string name="ssh_hosts_use_key">Use a private key instead</string>
     <string name="ssh_hosts_use_password">Use a password instead</string>
     <string name="ssh_hosts_choose_key">Select a PEM or OpenSSH private key</string>

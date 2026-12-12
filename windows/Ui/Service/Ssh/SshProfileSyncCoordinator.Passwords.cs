@@ -43,7 +43,7 @@ internal sealed partial class SshProfileSyncCoordinator
     internal (int Added, int Passwords) ImportLocal(IReadOnlyList<SshProfileWire> expected,
         IReadOnlyList<SshProfileWire> confirmed, bool includePasswords)
     {
-        if (_dav == null) throw WebDavSyncException.ConfigurationRequired();
+        if (_dav == null || _scope == "local") throw WebDavSyncException.ConfigurationRequired();
         var source = LocalOnly(_directory);
         using var sourceLease = source.Lock();
         using var lease = Lock();
@@ -68,7 +68,7 @@ internal sealed partial class SshProfileSyncCoordinator
     }
 
     internal async Task<(int Hosts, int Passwords, int Changed, int SkippedKeys)> SyncPasswordsAsync(
-        SshPasswordSyncMode mode, IReadOnlyList<SshProfileWire> expected, CancellationToken ct = default)
+        SshSyncMode mode, IReadOnlyList<SshProfileWire> expected, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (_dav == null) throw WebDavSyncException.ConfigurationRequired();
@@ -79,23 +79,23 @@ internal sealed partial class SshProfileSyncCoordinator
             throw new SshProfileMergeConflict(1);
 
         var snapshot = await _dav.DownloadDevicesAsync(ct).ConfigureAwait(false);
-        if (snapshot.Exists == false && mode == SshPasswordSyncMode.Download)
+        if (snapshot.Exists == false && mode == SshSyncMode.Download)
             throw new WebDavSyncException("WebDAV 上还没有 SSH 含密码文件，请先从已有密码的设备上传。");
         var history = Extend(before.History, snapshot.Profiles);
         var remote = new SshDeviceDocument(snapshot.Profiles, snapshot.Passwords);
         var batch = Credentials();
-        var passwords = mode == SshPasswordSyncMode.Download
+        var passwords = mode == SshSyncMode.Download
             ? new Dictionary<string, string>() : batch.ReadPasswords(before.Local);
         var combined = new SshDeviceDocument(before.Local, passwords).Combine(remote, mode);
         // Do not mix password-mode state into the metadata file's three-way merge base.
         var prepared = Encode(before with { Local = Canonical(combined.Profiles), History = history });
-        if (mode != SshPasswordSyncMode.Upload)
+        if (mode != SshSyncMode.Upload)
         {
             foreach (var row in combined.Profiles)
                 if (remote.Passwords.TryGetValue(row.Id, out var password))
-                    batch.Stage(row, password, replacePassword: mode == SshPasswordSyncMode.Download);
+                    batch.Stage(row, password, replacePassword: mode == SshSyncMode.Download);
         }
-        var upload = mode != SshPasswordSyncMode.Download &&
+        var upload = mode != SshSyncMode.Download &&
             (combined.Encode() != remote.Encode() || !snapshot.Exists && combined.Profiles.Count > 0);
         if (upload && !snapshot.CanUpdate)
             throw new WebDavSyncException("WebDAV 未提供强 ETag，未覆盖 SSH 含密码文件。");

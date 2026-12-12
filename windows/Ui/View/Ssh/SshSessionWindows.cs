@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 namespace _1RM.View.Ssh;
 
-/// <summary>All credentials are requested on the dispatcher after independent host-key review.</summary>
+/// <summary>Use saved credentials after host trust. The manual picker remains available.</summary>
 internal static class SshSessionWindows
 {
     internal static readonly string Root = Path.Combine(Environment.GetFolderPath(
@@ -55,11 +55,12 @@ internal static class SshSessionWindows
                 // Cards that cannot be represented by the portable schema still use their original login.
             }
         }
-        Open(owner, row, credentials, false, source);
+        var chooseLogin = System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift);
+        Open(owner, row, credentials, false, source, chooseLogin);
     }
 
     internal static void Open(Window parent, SshProfileWire row, SshDeviceCredentials? credentials,
-        bool listing, SSH? legacy = null)
+        bool listing, SSH? legacy = null, bool selectLogin = false)
     {
         parent.Dispatcher.VerifyAccess();
         try
@@ -75,7 +76,7 @@ internal static class SshSessionWindows
             };
             var native = new VerifiedNativeSsh(new SshTrustCoordinator(new SshLocalHostPins()), window, row,
                 (pin, ct) => window.Dispatcher.InvokeAsync(() =>
-                    Prompt(window, title, pin, credentials, legacy, row, ct), DispatcherPriority.Normal, ct).Task);
+                    ResolveLogin(window, title, pin, credentials, legacy, row, ct, selectLogin), DispatcherPriority.Normal, ct).Task);
             if (listing) ShowDirectory(window, native);
             else ShowTerminal(window, row, native);
         }
@@ -168,31 +169,54 @@ internal static class SshSessionWindows
                 if (window.IsVisible) window.Content = Notice(failure switch
                 {
                     OperationCanceledException => "已取消或超时。",
-                    SshFingerprintRequired => "主机指纹已改变，已阻止认证。",
-                    SshHostTrustException => "主机指纹未核验。",
+                    SshFingerprintRequired => "连接期间主机指纹再次变化，请重新连接。",
+                    SshHostTrustException => "未信任此主机，已取消连接。",
                     _ => "无法列出 SFTP 主目录，请检查登录信息和服务器权限。"
                 });
             }
         }
     }
 
-    private static SshLogin Prompt(Window owner, string title, string pin, SshDeviceCredentials? credentials,
-        SSH? legacy, SshProfileWire row, CancellationToken ct)
+    internal static SshLogin ResolveLogin(Window owner, string title, string pin, SshDeviceCredentials? credentials,
+        SSH? legacy, SshProfileWire row, CancellationToken ct, bool selectLogin)
     {
         ct.ThrowIfCancellationRequested();
         if (!owner.IsVisible) throw new OperationCanceledException();
+        var hasSaved = credentials?.Exists == true;
+        var hasLegacy = legacy is { AskPasswordWhenConnect: not true } &&
+            (!string.IsNullOrEmpty(legacy.Password) || legacy.UsePrivateKeyForConnect == true);
+        SshLogin CardLogin(Action<string, string>? remember = null)
+        {
+            var source = (SSH)legacy!.Clone();
+            source.DecryptToConnectLevel();
+            return source.UsePrivateKeyForConnect == true
+                ? new SshLogin(source.Password, SshDeviceCredentials.ReadSelectedKey(source.PrivateKey))
+                : new SshLogin(source.Password, rememberCardPassword: remember);
+        }
+        if (!selectLogin)
+        {
+            if (hasSaved)
+            {
+                try { return credentials!.Load(pin); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException
+                    or System.Security.Cryptography.CryptographicException or SshHostTrustException or ArgumentException)
+                { hasSaved = false; }
+            }
+            if (hasLegacy)
+            {
+                try { return CardLogin(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
+                    or System.Security.Cryptography.CryptographicException)
+                { hasLegacy = false; }
+            }
+        }
         var dialog = new Window { Owner = owner, Title = "SSH 登录", ShowInTaskbar = false,
             Width = 500, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = SystemColors.WindowBrush, Foreground = SystemColors.WindowTextBrush };
         var body = new StackPanel { Margin = new Thickness(24) };
         body.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(new TextBlock { Text = pin, Margin = new Thickness(0, 8, 0, 18), FontSize = 12,
-            TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas") });
-        var methods = new ComboBox { MinHeight = 32 };
-        var hasSaved = credentials?.Exists == true;
-        var hasLegacy = legacy is { AskPasswordWhenConnect: not true } &&
-            (!string.IsNullOrEmpty(legacy.Password) || legacy.UsePrivateKeyForConnect == true);
+        var methods = new ComboBox { MinHeight = 32, Margin = new Thickness(0, 16, 0, 0) };
         if (hasSaved) methods.Items.Add("使用此设备已保存的凭据");
         if (hasLegacy) methods.Items.Add("使用本地连接卡片的凭据");
         var passwordMethod = methods.Items.Add("密码");
@@ -220,9 +244,7 @@ internal static class SshSessionWindows
         methods.SelectionChanged += (_, _) =>
         {
             var key = methods.SelectedIndex == keyMethod;
-            save.Content = key ? "登录成功后在本机加密保存私钥和口令"
-                : legacy != null ? "登录成功后将主机和密码保存到「SSH 主机」，可手动同步"
-                : "登录成功后保存密码，可在 SSH 主机中手动同步到 WebDAV";
+            save.Content = key ? "保存私钥和口令到本机" : legacy != null ? "保存主机和密码到 SSH 主机" : "保存密码";
             choose.Visibility = key ? Visibility.Visible : Visibility.Collapsed;
             label.Text = key ? "私钥口令（可留空）" : "密码";
             password.Clear();
@@ -233,7 +255,7 @@ internal static class SshSessionWindows
             save.Visibility = credentials != null && canRemember ? Visibility.Visible : Visibility.Collapsed;
             save.IsChecked = false;
         };
-        methods.SelectedIndex = 0;
+        methods.SelectedIndex = selectLogin ? passwordMethod : 0;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 18, 0, 0) };
         var accept = new Button { Content = "登录", IsDefault = true, Width = 86, Height = 34 };
@@ -261,11 +283,7 @@ internal static class SshSessionWindows
             if (methods.SelectedIndex < passwordMethod)
             {
                 if (hasSaved && methods.SelectedIndex == 0) return credentials!.Load(pin);
-                var source = (SSH)legacy!.Clone();
-                source.DecryptToConnectLevel();
-                return source.UsePrivateKeyForConnect == true
-                    ? new SshLogin(source.Password, SshDeviceCredentials.ReadSelectedKey(source.PrivateKey))
-                    : new SshLogin(source.Password, rememberCardPassword: rememberCard);
+                return CardLogin(rememberCard);
             }
             return new SshLogin(password.Password, methods.SelectedIndex == keyMethod
                 ? SshDeviceCredentials.ReadSelectedKey(path!) : null,

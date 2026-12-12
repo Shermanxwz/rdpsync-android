@@ -38,6 +38,14 @@ internal data class SshLocalSyncState(
         return withProfiles((profiles + profile).mapIndexed { index, p -> p.copy(sortOrder = index) })
     }
 
+    fun moveRow(id: String, to: Int): SshLocalSyncState {
+        val from = profiles.indexOfFirst { it.id == id }
+        require(from >= 0 && to in profiles.indices)
+        val reordered = profiles.toMutableList()
+        reordered.add(to, reordered.removeAt(from))
+        return withProfiles(reordered.mapIndexed { index, row -> row.copy(sortOrder = index) })
+    }
+
     fun exchangeRows(id: String, neighborId: String): SshLocalSyncState {
         val a = profiles.indexOfFirst { it.id == id }
         val b = profiles.indexOfFirst { it.id == neighborId }
@@ -80,18 +88,26 @@ internal fun prepareSshManualSync(
     current: SshLocalSyncState,
     scope: String,
     snapshot: SshDavSnapshot,
+    mode: SshSyncMode = SshSyncMode.MERGE,
 ): SshManualSyncTransaction {
     val ancestor = current.ancestors[scope]
     // A vanished file is not deliberate remote deletion, including when the stored ancestor was empty.
-    if (snapshot.missing && ancestor != null) throw SshDavConflict()
-    if (!snapshot.missing && !snapshot.canUpdate) throw SshDavReadOnly()
+    if (snapshot.missing && (ancestor != null || mode == SshSyncMode.DOWNLOAD)) throw SshDavConflict()
+    if (mode != SshSyncMode.DOWNLOAD && !snapshot.canUpdate) throw SshDavReadOnly()
     // Reject attempts to redirect a reused UUID even if the merge would otherwise hide the row.
     val bound = current.withProfiles(current.profiles).withProfiles(snapshot.profiles)
-    val merged = SshProfileMerge.merge(ancestor.orEmpty(), current.profiles, snapshot.profiles)
-    val remote = snapshot.profiles.sortedWith(compareBy({ it.sortOrder }, { it.id }))
-    val push = merged != remote
+    val order = compareBy<SshProfileWire>({ it.sortOrder }, { it.id })
+    val remote = snapshot.profiles.sortedWith(order)
+    val merged = when (mode) {
+        SshSyncMode.MERGE -> SshProfileMerge.merge(ancestor.orEmpty(), current.profiles, remote)
+        SshSyncMode.UPLOAD -> current.profiles.sortedWith(order)
+        SshSyncMode.DOWNLOAD -> (remote + current.profiles).distinctBy { it.id }.sortedWith(order)
+    }
+    val push = mode != SshSyncMode.DOWNLOAD && merged != remote
     val updated = bound.withProfiles(merged)
-    val next = if (!snapshot.missing || push) updated.copy(ancestors = updated.ancestors + (scope to merged)) else updated
+    // Record only what exists remotely. A download retains local-only rows for the next merge.
+    val common = if (push) merged else remote
+    val next = if (!snapshot.missing || push) updated.copy(ancestors = updated.ancestors + (scope to common)) else updated
     return SshManualSyncTransaction(next, snapshot, push)
 }
 

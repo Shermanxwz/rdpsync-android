@@ -71,7 +71,7 @@ class SshPasswordSyncTest {
         val remote = SshDeviceDocument(listOf(row, keyRow, missing),
             mapOf(row.id to "remote", keyRow.id to "ignored", missing.id to "other"))
         val local = SshLocalSyncState().withProfiles(listOf(row, keyRow))
-        for (mode in SshPasswordSyncMode.entries) MockWebServer().use { server ->
+        for (mode in SshSyncMode.entries) MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(remote.encode()).setHeader("ETag", "\"v1\""))
             server.enqueue(MockResponse().setResponseCode(204))
             val dav = SshProfileDav(server.url("/").toString(), "test", "fixture")
@@ -90,7 +90,7 @@ class SshPasswordSyncTest {
             }
             assertFalse(keyId in changes)
             assertEquals("GET", server.takeRequest().method)
-            if (mode == SshPasswordSyncMode.DOWNLOAD) {
+            if (mode == SshSyncMode.DOWNLOAD) {
                 assertEquals(1, server.requestCount)
                 assertEquals("remote", changes[UUID.fromString(row.id)])
                 assertEquals("other", changes[otherId])
@@ -103,7 +103,7 @@ class SshPasswordSyncTest {
                 assertFalse(key in payload || phrase in payload)
                 val wire = SshDeviceDocument.decode(payload)
                 assertTrue(wire.passwords[row.id] == value)
-                if (mode == SshPasswordSyncMode.MERGE) {
+                if (mode == SshSyncMode.MERGE) {
                     assertEquals(mapOf(otherId to "other"), changes)
                     assertEquals("ignored", wire.passwords[keyRow.id])
                 } else {
@@ -121,16 +121,16 @@ class SshPasswordSyncTest {
             val dav = SshProfileDav(server.url("/").toString(), "test", "fixture")
             server.enqueue(MockResponse().setBody(doc(row.copy(host = "different.invalid")).encode()))
             assertThrows(SshProfileIdentityConflict::class.java) {
-                syncSshPasswords(local, dav, SshPasswordSyncMode.MERGE, batch) { error("persist") }
+                syncSshPasswords(local, dav, SshSyncMode.MERGE, batch) { error("persist") }
             }
             server.enqueue(MockResponse().setResponseCode(404))
             assertThrows(SshPasswordFileMissing::class.java) {
-                syncSshPasswords(local, dav, SshPasswordSyncMode.DOWNLOAD, batch) { error("persist") }
+                syncSshPasswords(local, dav, SshSyncMode.DOWNLOAD, batch) { error("persist") }
             }
             server.enqueue(MockResponse().setBody(doc().encode()).setHeader("ETag", "\"stale\""))
             server.enqueue(MockResponse().setResponseCode(412))
             assertThrows(SshDavConflict::class.java) {
-                syncSshPasswords(local.withProfiles(listOf(host())), dav, SshPasswordSyncMode.MERGE, batch) { error("persist") }
+                syncSshPasswords(local.withProfiles(listOf(host())), dav, SshSyncMode.MERGE, batch) { error("persist") }
             }
             assertEquals(4, server.requestCount)
         }

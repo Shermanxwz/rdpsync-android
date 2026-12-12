@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 namespace _1RM.Service.Ssh;
 /// <summary>Current-user pins. Never part of sync or export.</summary>
-internal sealed class SshLocalHostPins : ISshHostPins
+internal sealed class SshLocalHostPins : IReplaceableSshHostPins
 {
     private readonly string _directory;
     internal SshLocalHostPins() : this(Path.Combine(Environment.GetFolderPath(
@@ -43,16 +43,27 @@ internal sealed class SshLocalHostPins : ISshHostPins
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
         { throw CannotRead(); }
     }
+    // Serialize comparisons and atomic renames across all windows and app instances.
+    private FileStream LockRecord(string file)
+    {
+        Directory.CreateDirectory(_directory);
+        return new FileStream(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+            1, FileOptions.DeleteOnClose);
+    }
     internal void Forget(SshEndpoint endpoint, string confirmed)
     {
         var (file, _) = GetRecord(endpoint);
+        using var guard = LockRecord(file);
         if (!string.Equals(Read(endpoint), confirmed, StringComparison.Ordinal))
             throw new SshHostTrustException("The host key changed during review.");
         // Removing trust never authorizes a replacement key. The next session requires a new review.
         File.Delete(file);
     }
 
-    public void SaveFirst(SshEndpoint endpoint, string fingerprint)
+    public void SaveFirst(SshEndpoint endpoint, string fingerprint) => Write(endpoint, fingerprint, null);
+    public void Replace(SshEndpoint endpoint, string expected, string replacement) => Write(endpoint, replacement, expected);
+
+    private void Write(SshEndpoint endpoint, string fingerprint, string? expected)
     {
         Span<byte> digest = stackalloc byte[32];
         if (!SshHostFingerprint.TryDecode(fingerprint, digest)) throw new SshHostTrustException("Invalid SSH fingerprint.");
@@ -61,7 +72,9 @@ internal sealed class SshLocalHostPins : ISshHostPins
         bool ownsTemp = false;
         try
         {
-            Directory.CreateDirectory(_directory);
+            using var guard = LockRecord(file);
+            if (expected != null && !string.Equals(Read(endpoint), expected, StringComparison.Ordinal))
+                throw new SshHostTrustException("The host key changed during review.");
             var plain = Encoding.UTF8.GetBytes(fingerprint);
             byte[] encrypted;
             try { encrypted = ProtectedData.Protect(plain, entropy, DataProtectionScope.CurrentUser); }
@@ -72,7 +85,7 @@ internal sealed class SshLocalHostPins : ISshHostPins
                 sink.Write(encrypted);
                 sink.Flush(flushToDisk: true);
             }
-            try { File.Move(temp, file, overwrite: false); ownsTemp = false; }
+            try { File.Move(temp, file, overwrite: expected != null); ownsTemp = false; }
             catch (IOException)
             {
                 if (!string.Equals(Read(endpoint), fingerprint, StringComparison.Ordinal))

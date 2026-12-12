@@ -51,4 +51,8 @@ internal interface ISshHostPins
     string? Read(SshEndpoint endpoint);
     void SaveFirst(SshEndpoint endpoint, string fingerprint);
 }
+internal interface IReplaceableSshHostPins : ISshHostPins
+{
+    void Replace(SshEndpoint endpoint, string expected, string replacement);
+}
 internal sealed class SshHostTrustException(string message) : InvalidOperationException(message) { }

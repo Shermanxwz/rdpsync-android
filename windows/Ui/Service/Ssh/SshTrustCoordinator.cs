@@ -6,7 +6,8 @@ using System.Threading.Tasks;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 namespace _1RM.Service.Ssh;
-internal sealed record SshHostKeyChallenge(SshEndpoint Endpoint, string Algorithm, string Fingerprint);
+internal sealed record SshHostKeyChallenge(SshEndpoint Endpoint, string Algorithm, string Fingerprint,
+    string? PreviousFingerprint = null);
 internal sealed class SshTrustCoordinator
 {
     private readonly ISshHostPins _pins;
@@ -15,9 +16,9 @@ internal sealed class SshTrustCoordinator
     internal SshTrustCoordinator(ISshHostPins pins,
         Func<SshEndpoint, CancellationToken, Task<SshHostKeyChallenge>> probe) => (_pins, _probe) = (pins, probe);
 
-    /// <summary>The callback asks for an independently obtained fingerprint, never a simple Trust button.</summary>
+    /// <summary>The dialog returns exactly the fingerprint the user accepted, or null on cancel.</summary>
     internal async Task<string> ResolvePinAsync(SshEndpoint endpoint,
-        Func<SshHostKeyChallenge, CancellationToken, Task<string?>> askForVerifiedFingerprint, CancellationToken ct)
+        Func<SshHostKeyChallenge, CancellationToken, Task<string?>> review, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var pin = _pins.Read(endpoint);
@@ -30,7 +31,7 @@ internal sealed class SshTrustCoordinator
         ct.ThrowIfCancellationRequested();
         if (challenge.Endpoint != endpoint || !IsFingerprint(challenge.Fingerprint))
             throw new SshHostTrustException("The SSH host presented an invalid key.");
-        var verified = await askForVerifiedFingerprint(challenge, ct).ConfigureAwait(false);
+        var verified = await review(challenge, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!SameFingerprint(verified?.Trim(), challenge.Fingerprint))
             throw new SshHostTrustException("SSH host key was not verified. No authentication was attempted.");
@@ -74,12 +75,27 @@ internal sealed class SshTrustCoordinator
     }
     /// <summary>Run the selected native transport only after a valid local pin is available.</summary>
     internal async Task<T> ConnectAfterTrustAsync<T>(SshEndpoint endpoint,
-        Func<SshHostKeyChallenge, CancellationToken, Task<string?>> askForVerifiedFingerprint,
+        Func<SshHostKeyChallenge, CancellationToken, Task<string?>> review,
         Func<string, CancellationToken, Task<T>> openPinnedTransport, CancellationToken ct)
     {
-        var pin = await ResolvePinAsync(endpoint, askForVerifiedFingerprint, ct).ConfigureAwait(false);
+        var pin = await ResolvePinAsync(endpoint, review, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        return await openPinnedTransport(pin, ct).ConfigureAwait(false);
+        try { return await openPinnedTransport(pin, ct).ConfigureAwait(false); }
+        catch (SshFingerprintRequired changed) when (_pins is IReplaceableSshHostPins writable &&
+            SameFingerprint(changed.PreviouslyExpected, pin) && IsFingerprint(changed.Presented) &&
+            !SameFingerprint(changed.Presented, pin))
+        {
+            ct.ThrowIfCancellationRequested();
+            var next = new SshHostKeyChallenge(endpoint, "SSH", changed.Presented, pin);
+            var accepted = await review(next, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!SameFingerprint(accepted, next.Fingerprint))
+                throw new SshHostTrustException("SSH host key change declined.");
+            writable.Replace(endpoint, pin, next.Fingerprint);
+            ct.ThrowIfCancellationRequested();
+            // The retry must negotiate this exact key. A second change ends the request.
+            return await openPinnedTransport(next.Fingerprint, ct).ConfigureAwait(false);
+        }
     }
     private static string SafeAlgorithm(string value)
     {

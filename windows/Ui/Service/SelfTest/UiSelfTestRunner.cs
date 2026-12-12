@@ -293,6 +293,10 @@ namespace _1RM.Service.SelfTest
                 {
                     profiles.Show();
                     await WaitUiSettledAsync(300);
+                    Ensure(profiles.SyncButton.IsVisible && profiles.SyncButton.IsEnabled &&
+                        profiles.SyncMode.Items.Count == 3 && profiles.IncludePasswords.IsVisible &&
+                        profiles.IncludePasswords.IsChecked != true && !profiles.CopyButton.IsVisible &&
+                        !profiles.ScopeLabel.Text.Contains("://"), "Local hosts must sync directly from a compact toolbar.");
                     profiles.HostName.Text = "Loopback 终端";
                     profiles.Address.Text = "shell.invalid";
                     profiles.Username.Text = "fixture";
@@ -310,7 +314,8 @@ namespace _1RM.Service.SelfTest
                         profiles.SftpButton.IsEnabled && profiles.Address.IsReadOnly,
                         "SSH profile creation must enable the native actions and freeze the identity.");
                     profiles.HostName.Text = "Uncommitted draft";
-                    Ensure(!profiles.Search.IsEnabled && !profiles.Hosts.IsEnabled && !profiles.ScopeButton.IsEnabled &&
+                    Ensure(!profiles.SyncButton.IsEnabled && !profiles.IncludePasswords.IsEnabled &&
+                        !profiles.Search.IsEnabled && !profiles.Hosts.IsEnabled && !profiles.ScopeButton.IsEnabled &&
                         profiles.DiscardButton.IsVisible, "A draft must not be lost on navigation or sync.");
                     profiles.DiscardChanges();
                     Ensure(profiles.HostName.Text == "Loopback 终端" && profiles.Search.IsEnabled &&

@@ -68,7 +68,9 @@ import kotlinx.coroutines.launch
 internal fun SecureSftpDirectoryDialog(
     host: SshProfileWire,
     list: suspend (SftpPath) -> SftpListing,
-    onPinRequired: (HostPinPrompt) -> Unit,
+    initialPath: SftpPath,
+    onPinRequired: (HostPinPrompt, SftpPath) -> Unit,
+    onCredentialRequired: () -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -90,17 +92,19 @@ internal fun SecureSftpDirectoryDialog(
         securePolicy = SecureFlagPolicy.SecureOn, usePlatformDefaultWidth = false,
     )) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
-            SftpDirectoryBrowser(host, list, onPinRequired, onClose)
+            SftpDirectoryBrowser(host, list, initialPath, onPinRequired, onCredentialRequired, onClose)
         }
     }
 }
 
-/** Opt-in directory-only surface. Caller should use a SecureOn dialog and forward pins to its existing typed UI. */
+/** Opening the folder is the browse action. Resume the requested directory after accepting a host key. */
 @Composable
 internal fun SftpDirectoryBrowser(
     host: SshProfileWire,
     list: suspend (SftpPath) -> SftpListing,
-    onPinRequired: (HostPinPrompt) -> Unit,
+    initialPath: SftpPath,
+    onPinRequired: (HostPinPrompt, SftpPath) -> Unit,
+    onCredentialRequired: () -> Unit,
     onClose: () -> Unit,
 ) {
     var listing by remember(host.id) { mutableStateOf<SftpListing?>(null) }
@@ -115,15 +119,15 @@ internal fun SftpDirectoryBrowser(
             try { listing = list(path) }
             catch (cancel: CancellationException) { throw cancel }
             catch (pin: HostPinRequired) {
-                // Caller closes this browser and shows verification. No retry after approval.
-                onPinRequired(pin.prompt)
+                onPinRequired(pin.prompt, path)
             }
-            catch (_: SshSavedCredentialRequired) { message = R.string.sftp_saved_credential_required }
+            catch (_: SshSavedCredentialRequired) { onCredentialRequired() }
             catch (_: Exception) { message = R.string.sftp_browser_failed }
             finally { busy = false }
         }
     }
 
+    LaunchedEffect(host.id, initialPath) { load(initialPath) }
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -154,22 +158,8 @@ internal fun SftpDirectoryBrowser(
             }
             val current = listing
             if (current == null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = colors.primary)
-                        Text(stringResource(R.string.sftp_read_only), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.sftp_uses_saved_credential), style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant)
-                        Button(onClick = { load(SftpPath.Root) }, enabled = !busy,
-                            modifier = Modifier.testTag("sftp_confirm_browse")) {
-                            Text(stringResource(R.string.sftp_browse_home))
-                        }
-                    }
+                if (!busy && message != null) {
+                    Button(onClick = { load(initialPath) }) { Text(stringResource(R.string.sftp_refresh)) }
                 }
             } else {
                 Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerHigh,

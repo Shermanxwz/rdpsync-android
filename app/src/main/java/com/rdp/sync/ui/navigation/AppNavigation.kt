@@ -20,6 +20,7 @@ import com.rdp.sync.ui.screens.DeviceEditScreen
 import com.rdp.sync.ui.screens.DeviceListScreen
 import com.rdp.sync.ui.screens.RdpConnectionScreen
 import com.rdp.sync.ui.screens.SshProfilesScreen
+import com.rdp.sync.ui.screens.WebDavSettingsDialog
 import com.rdp.sync.viewmodel.DeviceViewModel
 
 @Composable
@@ -51,10 +52,23 @@ fun AppNavigation() {
         }
 
         composable("ssh_profiles") {
+            var showSettings by remember { mutableStateOf(false) }
             SshProfilesScreen(
                 onBack = { navController.popBackStack() },
                 davTarget = viewModel.sshDavTargetFor(uiState),
+                onSettings = { showSettings = true },
                 onSync = viewModel::syncSshProfiles,
+            )
+            if (showSettings) WebDavSettingsDialog(
+                uiState.webDavUrl, uiState.webDavUsername, uiState.webDavPassword,
+                uiState.webDavCredentialUnavailable, uiState.error ?: uiState.message, uiState.error != null,
+                onDismiss = { showSettings = false; viewModel.clearTransientMessages() },
+                onSave = { url, username, password ->
+                    viewModel.saveWebDavSettings(url, username, password)
+                    showSettings = false
+                },
+                onTest = { url, username, password -> viewModel.testWebDavSettings(url, username, password) },
+                isTesting = uiState.isSyncing, completionId = uiState.webDavTestCompletion,
             )
         }
 

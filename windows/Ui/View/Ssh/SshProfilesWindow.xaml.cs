@@ -62,7 +62,6 @@ internal partial class SshProfilesWindow : Window
         foreach (var input in new[] { HostName, Address, Port, Username, GroupInput, Tags })
             input.TextChanged += DraftEdited;
         LoginPassword.PasswordChanged += DraftEdited;
-        SyncMode.SelectionChanged += (_, _) => Controls();
         Closing += (_, args) =>
         {
             if (_dirty && !Confirm("主机资料还没有保存。放弃修改并关闭？")) args.Cancel = true;
@@ -71,29 +70,29 @@ internal partial class SshProfilesWindow : Window
         Reload();
     }
 
-    private SshProfileSyncCoordinator Configured()
+    private SshProfileSyncCoordinator Configured(bool local = false)
     {
         var config = _settings();
         var password = config.GetPlainPassword(out var unavailable);
         if (unavailable) throw WebDavSyncException.ConfigurationRequired();
-        return new SshProfileSyncCoordinator(new SshProfileDav(config.Url, config.UserName, password), _directory);
+        var dav = new SshProfileDav(config.Url, config.UserName, password);
+        return local ? SshProfileSyncCoordinator.ForLocalSync(dav, _directory)
+            : new SshProfileSyncCoordinator(dav, _directory);
     }
 
     private void Controls()
     {
         bool remote = _store.Destination != null;
-        ScopeLabel.Text = remote ? (SyncMode.SelectedIndex > 0 ? _store.PasswordDestination : _store.Destination)
-            : "本机资料库    ·    切换到 WebDAV 后可导入并同步密码";
-        ScopeLabel.ToolTip = ScopeLabel.Text;
-        ScopeButton.Content = remote ? "切换到本机" : "切换到 WebDAV";
+        ScopeLabel.Text = remote ? "账号资料库" : "本机主机";
+        ScopeButton.Content = remote ? "返回本机" : "账号资料库";
         ScopeButton.IsEnabled = !_busy && !_dirty;
         DiscardButton.Visibility = _dirty ? Visibility.Visible : Visibility.Collapsed;
         Search.IsEnabled = Hosts.IsEnabled = NewButton.IsEnabled = !_dirty;
         LocalActions.IsEnabled = OrderButtons.IsEnabled = !_dirty;
         TerminalButton.IsEnabled = SftpButton.IsEnabled = !_dirty && Selected != null;
-        SyncMode.Visibility = CopyButton.Visibility = SyncButton.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
+        CopyButton.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
         Workspace.IsEnabled = !_busy && !_readFailed;
-        SyncMode.IsEnabled = CopyButton.IsEnabled = SyncButton.IsEnabled = Workspace.IsEnabled && !_dirty;
+        SyncMode.IsEnabled = IncludePasswords.IsEnabled = CopyButton.IsEnabled = SyncButton.IsEnabled = Workspace.IsEnabled && !_dirty;
     }
 
     private void Reload(string? id = null)
@@ -149,7 +148,7 @@ internal partial class SshProfilesWindow : Window
         Username.Text = row?.Username ?? "";
         LoginPassword.Clear();
         PasswordHint.Text = row != null && Login(row).Exists
-            ? "已保存登录凭据 · 输入新密码可更新，留空保留原凭据" : "登录密码（选填）";
+            ? "已保存凭据，留空保留" : "登录密码（选填）";
         GroupInput.Text = row?.Group ?? "";
         Tags.Text = row == null ? "" : string.Join(", ", row.Tags);
         Address.IsReadOnly = Port.IsReadOnly = Username.IsReadOnly = row != null;
@@ -157,8 +156,8 @@ internal partial class SshProfilesWindow : Window
         _populating = false;
         _dirty = false;
         Controls();
-        IdentityHint.Text = row == null ? "保存后可在 WebDAV 资料库选择“含密码”同步。" :
-            "更换地址、端口或用户名时，请新建主机。登录时可使用密码或本机私钥。";
+        IdentityHint.Text = row == null ? "保存后可直接同步到 WebDAV。" :
+            "双击主机打开终端。";
     }
 
     private void NewHost(object sender, RoutedEventArgs args)
@@ -223,10 +222,7 @@ internal partial class SshProfilesWindow : Window
             return false;
         }
         Reload(id);
-        if (!_readFailed) Status.Text = !string.IsNullOrEmpty(password)
-            ? (_store.Destination == null ? "密码已加密保存。切换到 WebDAV，导入本机主机后可同步密码。"
-                : "密码已加密保存。请选择“含密码”同步到 WebDAV。")
-            : (_store.Destination == null ? "已保存到本机。" : "已保存到此账号的本机资料库。点击“同步”更新远端。");
+        if (!_readFailed) Status.Text = string.IsNullOrEmpty(password) ? "主机已保存。" : "主机和密码已保存。";
         return true;
     }
 
@@ -279,18 +275,25 @@ internal partial class SshProfilesWindow : Window
             if (pin == null) { Status.Text = "这个地址尚未核验。"; return; }
             if (!Confirm($"重置 {host.Label} 的本机指纹？\n{pin}\n\n此地址的所有账号都需要重新核验。更换指纹后，旧凭据将无法使用。")) return;
             pins.Forget(host, pin);
-            Status.Text = "下次连接需要独立核验主机指纹。";
+            Status.Text = "下次连接时将询问是否信任此主机。";
         }
         catch (Exception) { Status.Text = "无法重置本机指纹。"; }
     }
 
     private void Connect(object sender, RoutedEventArgs args) => OpenSession(false);
     private void Browse(object sender, RoutedEventArgs args) => OpenSession(true);
-    private void OpenSession(bool browse)
+    private void SelectLogin(object sender, RoutedEventArgs args) => OpenSession(false, true);
+    private void OpenHost(object sender, System.Windows.Input.MouseButtonEventArgs args)
     {
-        if (Selected is not { } row) return;
-        if (browse && !Confirm($"只读查看 {row.Username} @ {row.Host} 的 SFTP 主目录？\n仅读取项目列表，不打开文件或跟随链接。")) return;
-        SshSessionWindows.Open(this, row, Login(row), browse);
+        if (args.ChangedButton != System.Windows.Input.MouseButton.Left || sender is not ListBoxItem { IsSelected: true }) return;
+        args.Handled = true;
+        OpenSession(false);
+    }
+
+    private void OpenSession(bool browse, bool selectLogin = false)
+    {
+        if (_dirty || _busy || Selected is not { } row) return;
+        SshSessionWindows.Open(this, row, Login(row), browse, selectLogin: selectLogin);
     }
 
     private void SwitchScope(object sender, RoutedEventArgs args)
@@ -299,7 +302,8 @@ internal partial class SshProfilesWindow : Window
         {
             _store = _store.Destination == null ? Configured() : SshProfileSyncCoordinator.LocalOnly(_directory);
             SyncMode.SelectedIndex = 0;
-            Status.Text = "已切换资料库，尚未联网。";
+            IncludePasswords.IsChecked = false;
+            Status.Text = "";
             Reload();
         }
         catch (Exception) { Status.Text = "请先在主窗口配置 HTTPS WebDAV 目录、账号和密码。"; }
@@ -312,21 +316,14 @@ internal partial class SshProfilesWindow : Window
         {
             var local = SshProfileSyncCoordinator.LocalOnly(_directory).ReadLocalMetadata();
             if (local.Count == 0) { Status.Text = "本机资料库还没有主机。"; return; }
-            var decision = MessageBox.Show(this,
-                $"将 {local.Count} 台本机 SSH 主机导入此账号的本机资料库，是否同时复制登录密码？\n\n" +
-                $"账号  {_settings().UserName}\n{_store.PasswordDestination}\n\n" +
-                "选择“是”会复制并更新同一主机的密码，选择“否”只导入新主机资料。保留已有私钥，不会立即上传。",
-                "导入本机主机", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
-            if (decision != MessageBoxResult.Yes && decision != MessageBoxResult.No) return;
             var current = Configured();
             if (current.Scope != _store.Scope) throw WebDavSyncException.ConfigurationRequired();
-            var copy = decision == MessageBoxResult.Yes;
+            var copy = IncludePasswords.IsChecked == true;
             var expected = _rows;
             _busy = true;
             Controls();
             var result = await System.Threading.Tasks.Task.Run(() => current.ImportLocal(expected, local, copy));
             if (!IsVisible) return;
-            SyncMode.SelectedIndex = copy ? 1 : 0;
             Reload(Selected?.Id);
             if (!_readFailed) Status.Text = $"已导入 {result.Added} 台主机，更新 {result.Passwords} 个密码。点击“同步”更新远端。";
         }
@@ -336,29 +333,25 @@ internal partial class SshProfilesWindow : Window
 
     private async void Sync(object sender, RoutedEventArgs args)
     {
-        if (_busy || _store.Destination == null) return;
+        if (_busy || _dirty || _readFailed) return;
         try
         {
-            var account = _settings().UserName;
-            if (Configured().Scope != _store.Scope) throw WebDavSyncException.ConfigurationRequired();
-            SshPasswordSyncMode? mode = SyncMode.SelectedIndex switch
+            var local = _store.Destination == null;
+            var current = Configured(local);
+            if (current.Scope != _store.Scope) throw WebDavSyncException.ConfigurationRequired();
+            var mode = SyncMode.SelectedIndex switch
             {
-                1 => SshPasswordSyncMode.Merge, 2 => SshPasswordSyncMode.Upload,
-                3 => SshPasswordSyncMode.Download, _ => null
+                1 => SshSyncMode.Upload, 2 => SshSyncMode.Download, _ => SshSyncMode.Merge
             };
-            var action = mode switch
+            var passwords = IncludePasswords.IsChecked == true;
+            if (mode == SshSyncMode.Upload || passwords && mode == SshSyncMode.Merge)
             {
-                SshPasswordSyncMode.Upload => "用本机 SSH 主机和密码覆盖整个远端文件？仅在远端的主机和密码会被移除。",
-                SshPasswordSyncMode.Download => "下载并更新同一主机的资料和密码？保留其他本机主机和私钥。",
-                SshPasswordSyncMode.Merge => "双向合并 SSH 主机和密码？同一主机优先使用本机密码，缺失时从远端补齐。",
-                _ => "双向合并 SSH 主机资料和排序？本次同步会处理删除，不会读写密码。"
-            };
-            var destination = mode == null ? _store.Destination : _store.PasswordDestination;
-            var warning = mode == null ? "" : "\n\n能读取该 WebDAV 文件的人可查看明文密码。私钥、私钥口令和指纹信任记录仅留在本机。";
-            if (!Confirm($"{action}\n\n{destination}\n账号  {account}\n本机资料  {_rows.Count} 条{warning}")) return;
-            var current = Configured();
-            if (current.Scope != _store.Scope || _settings().UserName != account)
-                throw WebDavSyncException.ConfigurationRequired();
+                var action = mode == SshSyncMode.Upload ? $"用这 {_rows.Count} 台主机覆盖云端列表？" : "合并主机和登录密码？";
+                var target = passwords ? current.PasswordDestination : current.Destination;
+                var detail = passwords ? "\n文件包含明文登录密码。" : "";
+                if (!Confirm($"{action}{detail}\n{target}")) return;
+                if (_closed.IsCancellationRequested) return;
+            }
             var token = _closed.Token;
             var selected = Selected?.Id;
             _busy = true;
@@ -366,19 +359,20 @@ internal partial class SshProfilesWindow : Window
             Status.Text = "正在同步 SSH 主机…";
             var expected = _rows;
             string summary;
-            if (mode is { } passwordMode)
+            if (passwords)
             {
                 var result = await System.Threading.Tasks.Task.Run(
-                    () => current.SyncPasswordsAsync(passwordMode, expected, token), token);
-                summary = $"已同步 {result.Hosts} 台主机，文件含 {result.Passwords} 个密码。本机更新 {result.Changed} 个，跳过 {result.SkippedKeys} 个已有私钥的主机。";
+                    () => current.SyncPasswordsAsync(mode, expected, token), token);
+                summary = $"已同步 {result.Hosts} 台主机、{result.Passwords} 个密码。" +
+                    (result.SkippedKeys > 0 ? $"已保留 {result.SkippedKeys} 个本机私钥。" : "");
             }
             else
             {
-                var merged = await System.Threading.Tasks.Task.Run(() => current.ReconcileAsync(token, expected), token);
+                var merged = await System.Threading.Tasks.Task.Run(() => current.ReconcileAsync(token, expected, mode), token);
                 summary = $"已同步 {merged.Count} 台主机。本次仅同步资料。";
             }
             if (!IsVisible) return;
-            _store = current;
+            if (!local) _store = current;
             Reload(selected);
             if (!_readFailed) Status.Text = summary;
         }

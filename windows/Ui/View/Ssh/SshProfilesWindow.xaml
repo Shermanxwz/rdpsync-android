@@ -57,21 +57,23 @@
     </Window.Resources>
     <Grid Margin="24">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel LastChildFill="True">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="ScopeButton" Content="切换到 WebDAV" Click="SwitchScope"/>
-                <Button x:Name="CopyButton" Content="导入本机主机" Click="ImportLocal"/>
-                <ComboBox x:Name="SyncMode" SelectedIndex="0" Margin="0,0,6,0" Padding="8,6"
-                          MinWidth="160" VerticalContentAlignment="Center" AutomationProperties.Name="SSH 同步方式">
-                    <ComboBoxItem Content="仅资料 · 双向合并"/>
-                    <ComboBoxItem Content="含密码 · 双向合并"/>
-                    <ComboBoxItem Content="含密码 · 上传覆盖"/>
-                    <ComboBoxItem Content="含密码 · 下载更新"/>
+                <Button x:Name="ScopeButton" Content="账号资料库" Click="SwitchScope"/>
+                <Button x:Name="CopyButton" Content="导入本机" Click="ImportLocal" Visibility="Collapsed"
+                        ToolTip="将本机主机复制到此账号的资料库，勾选“含密码”可同时更新密码"/>
+                <ComboBox x:Name="SyncMode" SelectedIndex="0" Margin="0,0,12,0" Padding="8,6"
+                          MinWidth="120" VerticalContentAlignment="Center" AutomationProperties.Name="SSH 同步方式">
+                    <ComboBoxItem Content="双向合并"/>
+                    <ComboBoxItem Content="上传覆盖"/>
+                    <ComboBoxItem Content="下载更新"/>
                 </ComboBox>
-                <Button x:Name="SyncButton" Style="{StaticResource Accent}" Content="同步" Click="Sync"/>
+                <CheckBox x:Name="IncludePasswords" Content="含密码" VerticalAlignment="Center" Margin="0,0,12,0"
+                          Foreground="{DynamicResource RsTextPrimaryBrush}" ToolTip="使用独立的 WebDAV 明文密码文件"/>
+                <Button x:Name="SyncButton" Style="{StaticResource Accent}" Content="同步" Click="Sync" ToolTip="与 WebDAV 同步"/>
             </StackPanel>
             <StackPanel>
                 <TextBlock Text="SSH 主机" FontSize="24" FontWeight="SemiBold"/>
@@ -79,11 +81,7 @@
                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </DockPanel>
-        <Border Grid.Row="1" Background="{DynamicResource RsPrimaryContainerBrush}" CornerRadius="8" Margin="0,16">
-            <TextBlock Foreground="{DynamicResource RsOnPrimaryContainerBrush}" Padding="13,9" TextWrapping="Wrap" FontSize="13"
-                       Text="WebDAV 默认只同步资料。选择“含密码”会使用独立的明文文件。私钥、私钥口令和指纹信任记录仅保存在本机。"/>
-        </Border>
-        <Grid Grid.Row="2" x:Name="Workspace">
+        <Grid Grid.Row="1" x:Name="Workspace" Margin="0,16,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="43*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="57*"/></Grid.ColumnDefinitions>
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
@@ -96,6 +94,7 @@
                              SelectionChanged="SelectHost" AutomationProperties.Name="SSH 主机列表">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
+                                <EventSetter Event="MouseDoubleClick" Handler="OpenHost"/>
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Template">
                                     <Setter.Value>
@@ -179,9 +178,10 @@
                             <Button Content="保存" Click="SaveHost"/>
                             <Button x:Name="DiscardButton" Content="放弃修改" Click="Discard" Visibility="Collapsed"/>
                             <Button x:Name="TerminalButton" Content="打开终端" Style="{StaticResource Accent}" Click="Connect"/>
-                            <Button x:Name="SftpButton" Content="只读 SFTP" Click="Browse"/>
+                            <Button x:Name="SftpButton" Content="SFTP" ToolTip="查看主目录" Click="Browse"/>
                         </WrapPanel>
                         <WrapPanel x:Name="LocalActions" Margin="0,10,0,0">
+                            <Button Content="其他凭据…" Click="SelectLogin"/>
                             <Button Content="清除凭据" Click="ForgetLogin"/>
                             <Button Content="重置指纹" Click="ForgetPin"/>
                             <Button Content="删除主机" Click="DeleteHost" Foreground="{DynamicResource RsOnErrorContainerBrush}" Background="{DynamicResource RsErrorContainerBrush}"/>
@@ -190,7 +190,7 @@
                 </ScrollViewer>
             </Border>
         </Grid>
-        <TextBlock x:Name="Status" Grid.Row="3" Style="{StaticResource Hint}" Margin="0,12,0,0" MinHeight="18"
+        <TextBlock x:Name="Status" Grid.Row="2" Style="{StaticResource Hint}" Margin="0,12,0,0" MinHeight="18"
                    AutomationProperties.LiveSetting="Polite"/>
     </Grid>
 </Window>

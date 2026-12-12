@@ -46,7 +46,7 @@ internal class LocalSshProfiles(context: Context) {
     }
 
     fun syncWithPasswords(
-        expected: List<SshProfileWire>, mode: SshPasswordSyncMode, credentials: LocalSshCredentialStore,
+        expected: List<SshProfileWire>, mode: SshSyncMode, credentials: LocalSshCredentialStore,
         davUrl: String, davUsername: String, davPassword: String,
     ): SshManualSyncResult = synchronized(lock) {
         val current = read()
@@ -73,9 +73,14 @@ internal class LocalSshProfiles(context: Context) {
      * snapshot through durable commit so concurrent local edits cannot get lost.
      * No automatic network on app load, profile edit, or reconnect.
      */
-    fun syncNow(davUrl: String, davUsername: String, davPassword: String): SshManualSyncResult = synchronized(lock) {
+    fun syncNow(
+        davUrl: String, davUsername: String, davPassword: String,
+        mode: SshSyncMode = SshSyncMode.MERGE, expected: List<SshProfileWire>? = null,
+    ): SshManualSyncResult = synchronized(lock) {
+        val current = read()
+        if (expected != null && expected != current.profiles) throw SshDavConflict()
         val remote = SshProfileDav(davUrl, davUsername, davPassword)
-        val transaction = prepareSshManualSync(read(), remote.ancestorScope, remote.load())
+        val transaction = prepareSshManualSync(current, remote.ancestorScope, remote.load(), mode)
         // Verify that state fits and serializes before touching the remote document.
         val encoded = SshLocalStateCodec.encode(transaction.state)
         if (transaction.push) {

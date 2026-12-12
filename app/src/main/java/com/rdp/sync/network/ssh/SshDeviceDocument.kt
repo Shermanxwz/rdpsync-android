@@ -6,7 +6,7 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import org.json.JSONObject
 
-internal enum class SshPasswordSyncMode { MERGE, UPLOAD, DOWNLOAD }
+internal enum class SshSyncMode { MERGE, UPLOAD, DOWNLOAD }
 
 /** Separate, opt-in wire document. Never a data class, local catalog or sync ancestor. */
 internal class SshDeviceDocument(
@@ -30,10 +30,10 @@ internal class SshDeviceDocument(
     }
 
     // The caller validates UUID history before combining lists. Missing passwords never erase local ones.
-    fun combine(remote: SshDeviceDocument, mode: SshPasswordSyncMode): SshDeviceDocument {
-        if (mode == SshPasswordSyncMode.UPLOAD) return this
-        val preferred = if (mode == SshPasswordSyncMode.DOWNLOAD) remote else this
-        val other = if (mode == SshPasswordSyncMode.DOWNLOAD) this else remote
+    fun combine(remote: SshDeviceDocument, mode: SshSyncMode): SshDeviceDocument {
+        if (mode == SshSyncMode.UPLOAD) return this
+        val preferred = if (mode == SshSyncMode.DOWNLOAD) remote else this
+        val other = if (mode == SshSyncMode.DOWNLOAD) this else remote
         val rows = (preferred.profiles + other.profiles).distinctBy { it.id }
             .sortedWith(compareBy({ it.sortOrder }, { it.id }))
         return SshDeviceDocument(rows, other.passwords + preferred.passwords)

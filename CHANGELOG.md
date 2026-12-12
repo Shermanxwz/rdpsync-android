@@ -2,6 +2,9 @@
 
 ## 1.5.1
 
+- Reuse the RDP list, sorting controls, sync menu and settings on Android. Tap a host to open a terminal or use the folder icon for SFTP.
+- Sync directly from the Windows host list and double-click to connect. Use saved credentials automatically and keep a manual login picker available.
+- Trust a new SSH host in one click on either platform. Show both fingerprints when a key changes and resume the connection after approval.
 - Save or update SSH login passwords directly in the Windows and Android host editors. The Windows login prompt can also save a local connection card to the SSH catalog after successful sign-in.
 - Optionally transfer SSH profiles and login passwords in a separate plaintext WebDAV file, `rdpsync_ssh_devices.json`. Choose merge, upload or download. Private keys, passphrases and host trust stay on the device.
 - Test a password round trip using both client implementations against a disposable SSH and WebDAV service.

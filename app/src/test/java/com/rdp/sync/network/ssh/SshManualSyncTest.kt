@@ -14,6 +14,39 @@ class SshManualSyncTest {
     private fun remote(rows: List<SshProfileWire>, missing: Boolean = false, tag: String? = "\"test-etag\"") =
         SshDavSnapshot(rows, Any(), missing, tag)
 
+    @Test fun oneWayMetadataSyncKeepsLocalRowsAndTracksOnlyTheCloudSnapshot() {
+        val localOnly = row.copy(id = java.util.UUID.randomUUID().toString(), name = "Extra", sortOrder = 2)
+        val local = SshLocalSyncState().withProfiles(listOf(row, localOnly))
+        val peer = row.copy(name = "Peer")
+        val cloud = remote(listOf(peer), tag = null)
+        val downloaded = prepareSshManualSync(local, scope, cloud, SshSyncMode.DOWNLOAD)
+        assertFalse(downloaded.push)
+        assertEquals(listOf(peer, localOnly), downloaded.state.profiles)
+        assertEquals(listOf(peer), downloaded.state.ancestors[scope])
+        val merge = prepareSshManualSync(downloaded.state, scope, remote(listOf(peer)))
+        assertTrue(merge.push)
+        assertEquals(listOf(peer, localOnly), merge.state.profiles)
+        val uploaded = prepareSshManualSync(local, scope, remote(listOf(peer)), SshSyncMode.UPLOAD)
+        assertTrue(uploaded.push)
+        assertEquals(local.profiles, uploaded.state.ancestors[scope])
+        assertThrows(SshDavReadOnly::class.java) { prepareSshManualSync(local, scope, cloud, SshSyncMode.UPLOAD) }
+        assertThrows(SshDavConflict::class.java) {
+            prepareSshManualSync(local, scope, remote(emptyList(), missing = true, tag = null), SshSyncMode.DOWNLOAD)
+        }
+    }
+
+    @Test fun movingToTopReindexesRowsAndPreservesIdentityBindingsAcrossReopen() {
+        val middle = row.copy(id = java.util.UUID.randomUUID().toString(), name = "Middle", sortOrder = 3)
+        val last = row.copy(id = java.util.UUID.randomUUID().toString(), name = "Last", sortOrder = 9)
+        val local = SshLocalSyncState().withProfiles(listOf(row, middle, last))
+        val moved = local.moveRow(last.id, 0)
+        assertEquals(listOf(last.id, row.id, middle.id), moved.profiles.map { it.id })
+        assertEquals(listOf(0, 1, 2), moved.profiles.map { it.sortOrder })
+        assertEquals(local.bindings, moved.bindings)
+        assertEquals(moved, SshLocalStateCodec.decode(SshLocalStateCodec.encode(moved).toString(Charsets.UTF_8)))
+        assertThrows(IllegalArgumentException::class.java) { local.moveRow(row.id, -1) }
+    }
+
     @Test fun deleteIsPropagatedOnlyWhenRemoteHasNotChangedAndBindingSurvives() {
         val known = listOf(row)
         val before = SshLocalSyncState(ancestors = mapOf(scope to known)).withProfiles(known)

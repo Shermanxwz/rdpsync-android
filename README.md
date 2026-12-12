@@ -16,9 +16,9 @@ RdpSync manages remote desktop connections, SSH terminals and read-only SFTP bro
 1. Create a private HTTPS WebDAV collection. Use a dedicated application password and limit access to that collection.
 2. Open WebDAV settings on each device, enter the same directory and account and test the connection. Changing either field clears the password in the editor. Save the new settings explicitly.
 3. For RDP, upload the first device’s profiles. On the other device, download or merge them. Matching local passwords survive a profile-only import. Merge checks for changes when the server supplies a strong ETag. Avoid simultaneous edits on servers without version checks. Upload replaces the whole selected file.
-4. For SSH, save the login password in the host editor. Leave the password field empty to keep the existing credential. Windows users can also check the save option when signing in from a local SSH connection card.
-5. On Windows, open **SSH → 切换到 WebDAV**. If the hosts are in the local library, click **导入本机主机** and choose **是** to copy passwords. Select **含密码 · 双向合并**, **含密码 · 上传覆盖** or **含密码 · 下载更新**, then **同步**. On Android, open **SSH**, enable **Include SSH passwords** and select the operation under **Review sync**.
-6. On the first device, upload or merge. On the receiving device, download to apply remote changes or merge to keep existing local passwords. Check the file URL and account each time. Verify host keys independently on every device.
+4. Save a login password in the SSH host editor. Leave the password blank on later edits to keep the existing credential. Tap a host on Android or double-click it on Windows to connect. Use the folder icon or **SFTP** to browse. On first use, **Trust and connect** resumes your operation. A key change shows both fingerprints before replacement.
+5. On Android, open the cloud menu on the SSH list, choose the direction and optionally enable **Include SSH passwords**. On Windows, choose **双向合并**, **上传覆盖** or **下载更新**, optionally check **含密码**, then click **同步**. Both clients can sync the local list directly. Windows also keeps earlier account catalogs available under **账号资料库**.
+6. Upload or merge from the first device, then download or merge on the other device. Select the same password option on both. Choose **其他凭据…** in the Windows host editor to sign in another way. Hold Shift while opening a saved Windows SSH card to choose credentials or copy the card and password to the SSH catalog after login.
 
 | File in the collection | Contents | Use |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ RdpSync manages remote desktop connections, SSH terminals and read-only SFTP bro
 | `rdpsync_ssh_profiles.json` | SSH metadata only | Independent manual sync with conditional writes |
 | `rdpsync_ssh_devices.json` | SSH profiles and **plaintext login passwords** | Explicit upload, download or merge |
 
-SSH **Upload** replaces the whole selected password file. **Download** updates matching IDs and keeps local-only hosts and saved private keys. **Merge** combines both lists, prefers local values and fills missing passwords. To remove a password from WebDAV, remove it locally and upload the intended list. A merge can restore a password still present on the server.
+SSH **Upload** replaces the selected file. **Download** updates matching IDs and keeps local-only hosts and saved private keys. Metadata **Merge** reconciles changes against the last common copy. Password **Merge** combines both lists, prefers local values and fills missing passwords. To remove a password from WebDAV, clear it locally and upload the intended list. A merge can restore a password still present on the server.
 
 HTTPS protects data in transit. The server and its backups can read these files. Changing modes leaves old files in place. Keep secrets out of names, groups and tags.
 

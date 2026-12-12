@@ -61,15 +61,15 @@ public sealed class SshPasswordSyncTests
         var local = new SshDeviceDocument(new[] { match, missing }, new Dictionary<string, string> { [match.Id] = "ours" });
         var remote = new SshDeviceDocument(new[] { match with { Name = "remote" }, extra, missing },
             new Dictionary<string, string> { [match.Id] = "theirs", [extra.Id] = "added", [missing.Id] = "fill" });
-        var merged = local.Combine(remote, SshPasswordSyncMode.Merge);
+        var merged = local.Combine(remote, SshSyncMode.Merge);
         Assert.AreEqual(3, merged.Profiles.Count);
         Assert.AreEqual("ours", merged.Passwords[match.Id]);
         Assert.AreEqual("fill", merged.Passwords[missing.Id]);
         Assert.AreEqual("added", merged.Passwords[extra.Id]);
-        var download = local.Combine(remote, SshPasswordSyncMode.Download);
+        var download = local.Combine(remote, SshSyncMode.Download);
         Assert.AreEqual("theirs", download.Passwords[match.Id]);
         Assert.AreEqual("remote", download.Profiles.Single(r => r.Id == match.Id).Name);
-        Assert.AreEqual(local.Encode(), local.Combine(remote, SshPasswordSyncMode.Upload).Encode());
+        Assert.AreEqual(local.Encode(), local.Combine(remote, SshSyncMode.Upload).Encode());
     }
 
     [TestMethod]
@@ -111,7 +111,7 @@ public sealed class SshPasswordSyncTests
             store.ReplaceLocalMetadata(new[] { row });
             store.ReplaceLocalMetadata(Array.Empty<SshProfileWire>());
             server.Data = Document(row with { Username = "other" }, Guid.NewGuid().ToString()).Encode();
-            foreach (var mode in Enum.GetValues<SshPasswordSyncMode>())
+            foreach (var mode in Enum.GetValues<SshSyncMode>())
                 await Assert.ThrowsExceptionAsync<SshProfileEndpointChanged>(() =>
                     store.SyncPasswordsAsync(mode, Array.Empty<SshProfileWire>()));
             Assert.AreEqual(0, server.Attempts);

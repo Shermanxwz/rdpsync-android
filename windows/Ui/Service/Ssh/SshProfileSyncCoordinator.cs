@@ -41,6 +41,13 @@ internal sealed partial class SshProfileSyncCoordinator
 
     internal static SshProfileSyncCoordinator LocalOnly(string directory) => new(null, directory, "local");
 
+    // The main host list syncs directly. Existing per-account catalogs stay independently accessible.
+    internal static SshProfileSyncCoordinator ForLocalSync(SshProfileDav dav, string directory)
+    {
+        _ = dav.PersistentScopeId();
+        return new(dav, directory, "local");
+    }
+
     internal string Scope => _scope;
     internal string? Destination => _dav?.Destination;
 
@@ -59,7 +66,7 @@ internal sealed partial class SshProfileSyncCoordinator
 
     private sealed record Identity(string Id, SshEndpoint Target, string Username);
     private sealed record Catalog(IReadOnlyList<SshProfileWire> Local, IReadOnlyList<SshProfileWire> Ancestor,
-        IReadOnlyList<Identity> History, bool RemoteKnown);
+        IReadOnlyList<Identity> History, bool RemoteKnown, string? AncestorScope = null);
     private static Catalog Empty => new(Array.Empty<SshProfileWire>(), Array.Empty<SshProfileWire>(),
         Array.Empty<Identity>(), false);
 
@@ -88,28 +95,40 @@ internal sealed partial class SshProfileSyncCoordinator
     }
 
     internal async Task<IReadOnlyList<SshProfileWire>> ReconcileAsync(CancellationToken ct = default,
-        IReadOnlyList<SshProfileWire>? expected = null)
+        IReadOnlyList<SshProfileWire>? expected = null, SshSyncMode mode = SshSyncMode.Merge)
     {
         ct.ThrowIfCancellationRequested();
         if (_dav is null) throw WebDavSyncException.ConfigurationRequired();
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         using var lease = Lock();
         var before = Read();
         // Confirm exactly the local snapshot that was shown in the UI, under the same lock as the GET and PUT.
         if (expected is not null && SshProfileCodec.Encode(expected) != SshProfileCodec.Encode(before.Local))
             throw new SshProfileMergeConflict(1);
         var remote = await _dav.DownloadAsync(ct).ConfigureAwait(false);
-        if (!remote.Exists && before.RemoteKnown) throw new SshProfileMergeConflict(1);
+        var account = _scope == "local" ? _dav.PersistentScopeId() : null;
+        var sameAccount = before.AncestorScope == account;
+        if (!remote.Exists && (mode == SshSyncMode.Download || sameAccount && before.RemoteKnown))
+            throw new SshProfileMergeConflict(1);
 
         // Validate *before* any PUT, including IDs that were deleted from both current lists.
         var history = Extend(before.History, remote.Profiles);
-        var merged = SshProfileMerge.Merge(before.Ancestor, before.Local, remote.Profiles);
+        var cloud = SshProfileMerge.Ordered(remote.Profiles);
+        var merged = mode switch
+        {
+            SshSyncMode.Upload => before.Local,
+            SshSyncMode.Download => Canonical(cloud.Concat(before.Local).DistinctBy(p => p.Id).ToArray()),
+            _ => SshProfileMerge.Merge(sameAccount ? before.Ancestor : Array.Empty<SshProfileWire>(), before.Local, cloud)
+        };
         history = Extend(history, merged);
-        var mustUpload = !StringComparer.Ordinal.Equals(SshProfileCodec.Encode(merged),
-            SshProfileCodec.Encode(SshProfileMerge.Ordered(remote.Profiles)));
+        var mustUpload = mode != SshSyncMode.Download &&
+            !StringComparer.Ordinal.Equals(SshProfileCodec.Encode(merged), SshProfileCodec.Encode(cloud));
         if (mustUpload && !remote.CanUpdate)
             throw new WebDavSyncException("SSH WebDAV did not provide a strong ETag. No sync write was made.");
 
-        var after = new Catalog(merged, merged, history, remote.Exists || mustUpload);
+        // Local-only rows retained on download have not been uploaded yet.
+        var known = remote.Exists || mustUpload;
+        var after = new Catalog(merged, mustUpload ? merged : cloud, history, known, known ? account : null);
         var prepared = Encode(after);
         ct.ThrowIfCancellationRequested();
         if (mustUpload)
@@ -151,6 +170,13 @@ internal sealed partial class SshProfileSyncCoordinator
                 using var stringInput = new StringReader(Utf8.GetString(bytes));
                 using var reader = new JsonTextReader(stringInput) { DateParseHandling = DateParseHandling.None, MaxDepth = 10 };
                 var root = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+                string? account = null;
+                if (root.ContainsKey("ancestorScope"))
+                {
+                    account = Field(root, "ancestorScope");
+                    if (_scope != "local" || account.Length != 64 || !account.All(Uri.IsHexDigit)) throw Bad();
+                    root.Remove("ancestorScope");
+                }
                 if (reader.Read() || !Exact(root, "schema", "scope", "local", "ancestor", "history", "remoteKnown") ||
                     root["schema"]?.Type != JTokenType.Integer || (int)root["schema"]! != 1 || Field(root, "scope") != _scope ||
                     root["remoteKnown"]?.Type != JTokenType.Boolean ||
@@ -174,7 +200,7 @@ internal sealed partial class SshProfileSyncCoordinator
                 if (history.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != history.Count) throw Bad();
                 var validated = Extend(Extend(history, local), ancestor);
                 if (validated.Count != history.Count) throw Bad();
-                return new Catalog(local, ancestor, validated, known);
+                return new Catalog(local, ancestor, validated, known, account);
             }
             catch (Exception e) when (e is JsonException or FormatException or ArgumentException or OverflowException
                                        or InvalidCastException or SshProfileEndpointChanged)
@@ -223,6 +249,7 @@ internal sealed partial class SshProfileSyncCoordinator
             ["ancestor"] = JObject.Parse(SshProfileCodec.Encode(catalog.Ancestor)),
             ["history"] = history, ["remoteKnown"] = catalog.RemoteKnown,
         };
+        if (catalog.AncestorScope != null) root["ancestorScope"] = catalog.AncestorScope;
         var payload = Utf8.GetBytes(root.ToString(Formatting.None));
         return payload.Length <= MaxRecordBytes ? payload : throw Bad();
     }

@@ -29,7 +29,7 @@ public sealed class SshTrustCoordinatorTests
         Assert.AreEqual(1, pins.Saves);
     }
     [TestMethod]
-    public async Task FirstConnectionPersistsOnlyAnIndependentlyMatchingFingerprint()
+    public async Task FirstConnectionPersistsTheDisplayedFingerprintOnApproval()
     {
         var pins = new FakePins();
         var service = new SshTrustCoordinator(pins, Probe);
@@ -62,6 +62,75 @@ public sealed class SshTrustCoordinatorTests
             Assert.AreEqual(0, pins.Saves);
         }
     }
+    [TestMethod]
+    public async Task ChangeRequiresOneReviewAndResumesTheOriginalOperationOnce()
+    {
+        var pins = new FakePins();
+        pins.SaveFirst(Endpoint, Candidate);
+        var reviewed = 0;
+        var calls = 0;
+        var service = new SshTrustCoordinator(pins, (_, _) => throw new InvalidOperationException());
+        var result = await service.ConnectAfterTrustAsync(Endpoint, (shown, _) =>
+        {
+            reviewed++;
+            Assert.AreEqual(Endpoint, shown.Endpoint);
+            Assert.AreEqual(Candidate, shown.PreviousFingerprint);
+            Assert.AreEqual(Candidate, pins.Read(Endpoint));
+            Assert.AreEqual(Other, shown.Fingerprint);
+            return Task.FromResult<string?>(shown.Fingerprint);
+        }, (pin, _) =>
+        {
+            calls++;
+            if (pin == Candidate) throw new SshFingerprintRequired(Other, pin);
+            Assert.AreEqual(Other, pin);
+            return Task.FromResult("connected");
+        }, CancellationToken.None);
+        Assert.AreEqual("connected", result);
+        Assert.AreEqual(1, reviewed);
+        Assert.AreEqual(2, calls);
+        Assert.AreEqual(Other, pins.Read(Endpoint));
+    }
+
+    [TestMethod]
+    public async Task DeclineOrConcurrentChangeDoesNotAuthorizeReplacementOrRetry()
+    {
+        foreach (var concurrent in new[] { false, true })
+        {
+            var pins = new FakePins();
+            pins.SaveFirst(Endpoint, Candidate);
+            int calls = 0;
+            var service = new SshTrustCoordinator(pins, Probe);
+            var third = SshHostFingerprint.Calculate(new byte[] { 7 });
+            await Assert.ThrowsExceptionAsync<SshHostTrustException>(() => service.ConnectAfterTrustAsync<int>(Endpoint,
+                (shown, _) =>
+                {
+                    if (concurrent) pins.Replace(Endpoint, Candidate, third);
+                    return Task.FromResult(concurrent ? shown.Fingerprint : null);
+                }, (pin, _) =>
+                {
+                    calls++;
+                    throw new SshFingerprintRequired(Other, pin);
+                }, CancellationToken.None));
+            Assert.AreEqual(1, calls);
+            Assert.AreEqual(concurrent ? third : Candidate, pins.Read(Endpoint));
+        }
+    }
+
+    [TestMethod]
+    public async Task ChangingAgainDuringRetryCannotCauseAnApprovalLoop()
+    {
+        var pins = new FakePins();
+        pins.SaveFirst(Endpoint, Candidate);
+        var service = new SshTrustCoordinator(pins, Probe);
+        var prompts = 0;
+        await Assert.ThrowsExceptionAsync<SshFingerprintRequired>(() => service.ConnectAfterTrustAsync<int>(Endpoint,
+            (shown, _) => { prompts++; return Task.FromResult<string?>(shown.Fingerprint); },
+            (pin, _) => throw new SshFingerprintRequired(pin == Candidate ? Other : Candidate, pin),
+            CancellationToken.None));
+        Assert.AreEqual(1, prompts);
+        Assert.AreEqual(Other, pins.Read(Endpoint));
+    }
+
     [TestMethod]
     public async Task CancelBeforeSaveDoesNotPersistEvenCorrectFingerprint()
     {
@@ -117,15 +186,25 @@ public sealed class SshTrustCoordinatorTests
             File.Copy(original, different, overwrite: true);
             Assert.ThrowsException<SshHostTrustException>(() => pins.Read(alternate));
             Assert.AreEqual(Candidate, pins.Read(Endpoint));
+            pins.Replace(Endpoint, Candidate, Other);
+            Assert.AreEqual(Other, new SshLocalHostPins(root).Read(Endpoint));
+            Assert.ThrowsException<SshHostTrustException>(() => pins.Replace(Endpoint, Candidate, Candidate));
+            Assert.AreEqual(Other, pins.Read(Endpoint));
             Assert.AreEqual(0, Directory.GetFiles(root, "*.tmp").Length);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
     private static Task<SshHostKeyChallenge> Probe(SshEndpoint endpoint, CancellationToken ct) =>
         Task.FromResult(new SshHostKeyChallenge(endpoint, "ssh-ed25519", Candidate));
-    private sealed class FakePins : ISshHostPins
+    private sealed class FakePins : IReplaceableSshHostPins
     {
         private readonly Dictionary<SshEndpoint, string> _pins = new();
+        public void Replace(SshEndpoint endpoint, string expected, string replacement)
+        {
+            if (Read(endpoint) != expected) throw new SshHostTrustException("Stale review.");
+            _pins[endpoint] = replacement;
+            Saves++;
+        }
         internal int Saves { get; private set; }
         public string? Read(SshEndpoint endpoint) => _pins.TryGetValue(endpoint, out var value) ? value : null;
         public void SaveFirst(SshEndpoint endpoint, string fingerprint) { _pins.Add(endpoint, fingerprint); Saves++; }

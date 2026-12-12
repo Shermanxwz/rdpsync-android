@@ -15,15 +15,23 @@ internal sealed class VerifiedNativeSsh(SshTrustCoordinator trust, Window owner,
 {
     private readonly SshEndpoint _endpoint = SshEndpoint.Parse(row.Host, row.Port);
 
-    private Task<T> AfterReview<T>(Func<SshLogin, string, CancellationToken, Task<T>> operation, CancellationToken ct) =>
-        trust.ConnectAfterTrustAsync(_endpoint,
-            (challenge, token) => SshFingerprintDialog.AskAsync(owner, challenge, token),
-            async (pin, token) =>
-            {
-                using var login = await request(pin, token).ConfigureAwait(false);
-                return await login.AuthenticateAsync(pin,
-                    () => Task.Run(() => operation(login, pin, token), token), token).ConfigureAwait(false);
-            }, ct);
+    private async Task<T> AfterReview<T>(Func<SshLogin, string, CancellationToken, Task<T>> operation, CancellationToken ct)
+    {
+        SshLogin? login = null;
+        try
+        {
+            return await trust.ConnectAfterTrustAsync(_endpoint,
+                (challenge, token) => SshFingerprintDialog.AskAsync(owner, challenge, token),
+                async (pin, token) =>
+                {
+                    var changedKey = login != null;
+                    var current = login ??= await request(pin, token).ConfigureAwait(false);
+                    return await current.AuthenticateAsync(pin,
+                        () => Task.Run(() => operation(current, pin, token), token), token, changedKey).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+        }
+        finally { login?.Dispose(); }
+    }
 
     internal Task<NativeSshSession> TerminalAsync(CancellationToken ct) =>
         AfterReview<NativeSshSession>(async (login, pin, token) =>

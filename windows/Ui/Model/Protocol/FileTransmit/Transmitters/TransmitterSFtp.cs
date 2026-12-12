@@ -28,6 +28,9 @@ namespace _1RM.Model.Protocol.FileTransmit.Transmitters
         private SftpClient? _sftp = null;
 
         public TransmitterSFtp(string host, int port, string username, string key, bool keyIsPassword)
+            : this(host, port, username, key, keyIsPassword, interactive: true) { }
+
+        private TransmitterSFtp(string host, int port, string username, string key, bool keyIsPassword, bool interactive)
         {
             Hostname = host;
             Port = port;
@@ -42,7 +45,7 @@ namespace _1RM.Model.Protocol.FileTransmit.Transmitters
                 Password = "";
                 SshKeyPath = key;
             }
-            SFtpConnection = Task.Run(() => InitClient(_lifetime.Token));
+            SFtpConnection = Task.Run(() => InitClient(interactive, _lifetime.Token));
         }
 
         public async Task Conn()
@@ -63,9 +66,9 @@ namespace _1RM.Model.Protocol.FileTransmit.Transmitters
         public ITransmitter Clone()
         {
             if (!string.IsNullOrWhiteSpace(Password))
-                return new TransmitterSFtp(Hostname, Port, Username, Password, true);
+                return new TransmitterSFtp(Hostname, Port, Username, Password, true, interactive: false);
             else
-                return new TransmitterSFtp(Hostname, Port, Username, SshKeyPath, false);
+                return new TransmitterSFtp(Hostname, Port, Username, SshKeyPath, false, interactive: false);
         }
 
         public async Task<RemoteItem?> Get(string path)
@@ -279,11 +282,24 @@ namespace _1RM.Model.Protocol.FileTransmit.Transmitters
             _ = SFtpConnection.ContinueWith(_ => _lifetime.Dispose(), TaskScheduler.Default);
         }
 
-        private async Task InitClient(CancellationToken token)
+        private async Task InitClient(bool interactive, CancellationToken token)
         {
             var endpoint = SshEndpoint.Parse(Hostname, Port);
-            var pin = new SshLocalHostPins().Read(endpoint)
-                ?? throw new SshHostTrustException("Review the SFTP host key before connecting.");
+            var pins = new SshLocalHostPins();
+            if (interactive)
+            {
+                await new SshTrustCoordinator(pins).ConnectAfterTrustAsync(endpoint,
+                    SshFingerprintDialog.AskMainWindowAsync, (pin, ct) => ConnectPinned(endpoint, pin, ct), token)
+                    .ConfigureAwait(false);
+                return;
+            }
+            // Background transfer clones never open duplicate dialogs.
+            var known = pins.Read(endpoint) ?? throw new SshHostTrustException("SFTP host key required.");
+            await ConnectPinned(endpoint, known, token).ConfigureAwait(false);
+        }
+
+        private async Task<bool> ConnectPinned(SshEndpoint endpoint, string pin, CancellationToken token)
+        {
             PrivateKeyFile? key = null;
             AuthenticationMethod? auth = null;
             SftpClient? client = null;
@@ -309,6 +325,7 @@ namespace _1RM.Model.Protocol.FileTransmit.Transmitters
                     auth = null;
                     client = null;
                 }
+                return true;
             }
             finally
             {

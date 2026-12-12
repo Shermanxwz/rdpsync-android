@@ -12,7 +12,7 @@ import com.rdp.sync.network.safeOperationMessage
 import com.rdp.sync.network.ssh.LocalSshProfiles
 import com.rdp.sync.network.ssh.SshDavConfirmationTarget
 import com.rdp.sync.network.ssh.LocalSshCredentialStore
-import com.rdp.sync.network.ssh.SshPasswordSyncMode
+import com.rdp.sync.network.ssh.SshSyncMode
 import com.rdp.sync.network.ssh.SshProfileWire
 import com.rdp.sync.network.ssh.SshDavSettingsChanged
 import com.rdp.sync.network.ssh.SshManualSyncResult
@@ -145,7 +145,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         else SshDavConfirmationTarget.from(state.webDavUrl, state.webDavUsername)
 
     internal suspend fun syncSshProfiles(
-        expected: SshDavConfirmationTarget, mode: SshPasswordSyncMode?, rows: List<SshProfileWire>,
+        expected: SshDavConfirmationTarget, direction: SyncDirection, rows: List<SshProfileWire>,
     ): SshManualSyncResult =
         withContext(Dispatchers.IO) {
             val settings = secureSettings.load()
@@ -155,9 +155,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             }
             val app = getApplication<Application>()
             val store = LocalSshProfiles(app)
-            if (mode == null) store.syncNow(settings.url, settings.username, settings.password)
-            else store.syncWithPasswords(rows, mode, LocalSshCredentialStore(app),
+            val mode = when (direction) {
+                SyncDirection.UPLOAD, SyncDirection.UPLOAD_WITH_PASSWORDS -> SshSyncMode.UPLOAD
+                SyncDirection.DOWNLOAD, SyncDirection.DOWNLOAD_WITH_PASSWORDS -> SshSyncMode.DOWNLOAD
+                SyncDirection.MERGE, SyncDirection.MERGE_WITH_PASSWORDS -> SshSyncMode.MERGE
+            }
+            if (direction.includesPasswords) store.syncWithPasswords(rows, mode, LocalSshCredentialStore(app),
                 settings.url, settings.username, settings.password)
+            else store.syncNow(settings.url, settings.username, settings.password, mode, rows)
         }
 
     fun syncWebdav(direction: SyncDirection = SyncDirection.MERGE) {

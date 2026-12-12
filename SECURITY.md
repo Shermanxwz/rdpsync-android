@@ -8,7 +8,7 @@ Report the app version, operating system version and minimal reproduction steps.
 
 The Windows client uses the installed RDP ActiveX control. Confirm unexpected certificate warnings independently. The Android certificate policy below is specific to the FreeRDP client.
 
-SSH host fingerprints are device-local. Compare the SHA-256 value with a trusted administrator or the server console. Reject a changed key until the replacement is confirmed independently. The built-in SSH path checks the key before using saved login material. Windows protects credentials with DPAPI for the current account. Android uses Android Keystore. Both depend on the security of the signed-in device.
+SSH host fingerprints are device-local. First use and key changes require one explicit trust decision. The confirmation shows the SHA-256 fingerprint, plus the previous value on a change. Compare it with the server console before accepting. Reconnecting to a matching key uses the saved login directly. Windows protects credentials with DPAPI for the current account. Android uses Android Keystore. Both depend on the security of the signed-in device.
 
 SSH defaults to `rdpsync_ssh_profiles.json`, which only accepts host metadata. Enabling password sync selects `rdpsync_ssh_devices.json`. **It stores plaintext SSH login passwords.** Check the HTTPS destination and the account before confirming. Grant file and backup access only to people who may use those logins. Private keys, passphrases and trusted host fingerprints remain local. Switching modes leaves the previous file intact. See [SSH sync behavior](docs/SSH_SYNC_PROTOCOL.md) for overwrite, deletion and conflict handling.
 

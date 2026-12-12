@@ -20,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,10 +52,7 @@ fun DeviceListScreen(
 ) {
     val context = LocalContext.current
     val compact = LocalConfiguration.current.screenWidthDp <= 400
-    val syncDescription = stringResource(R.string.sync)
-    val syncingDescription = stringResource(R.string.sync_in_progress)
     var showSettings by remember { mutableStateOf(false) }
-    var showSyncMenu by remember { mutableStateOf(false) }
     var pendingSync by remember { mutableStateOf<SyncDirection?>(null) }
     var reorderMode by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -80,21 +78,7 @@ fun DeviceListScreen(
                     )
                 }
             }
-            Box {
-                IconButton(enabled = uiState.webDavSettingsLoaded && !uiState.isSyncing, onClick = { showSyncMenu = true },
-                    modifier = Modifier.semantics { contentDescription = syncDescription; if (uiState.isSyncing) stateDescription = syncingDescription }) {
-                    if (uiState.isSyncing) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.CloudSync, null)
-                }
-                DropdownMenu(showSyncMenu, onDismissRequest = { showSyncMenu = false }) {
-                    listOf(Triple(SyncDirection.MERGE, R.string.sync_merge, Icons.Default.CloudSync),
-                        Triple(SyncDirection.UPLOAD, R.string.sync_upload, Icons.Default.CloudUpload),
-                        Triple(SyncDirection.DOWNLOAD, R.string.sync_download, Icons.Default.CloudDownload)).forEach { (mode, label, icon) ->
-                        DropdownMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) },
-                            onClick = { showSyncMenu = false; pendingSync = mode })
-                    }
-                }
-            }
+            ProfileSyncMenu(uiState.webDavSettingsLoaded, uiState.isSyncing) { pendingSync = it }
             IconButton(enabled = uiState.webDavSettingsLoaded, onClick = { showSettings = true }) {
                 Icon(Icons.Default.Settings, stringResource(R.string.settings))
             }
@@ -167,6 +151,28 @@ fun DeviceListScreen(
 }
 
 @Composable
+internal fun ProfileSyncMenu(enabled: Boolean, busy: Boolean, onSelect: (SyncDirection) -> Unit) {
+    val syncDescription = stringResource(R.string.sync)
+    val syncingDescription = stringResource(R.string.sync_in_progress)
+    var showSyncMenu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(enabled = enabled && !busy, onClick = { showSyncMenu = true },
+            modifier = Modifier.semantics { contentDescription = syncDescription; if (busy) stateDescription = syncingDescription }) {
+            if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Default.CloudSync, null)
+        }
+        DropdownMenu(showSyncMenu, onDismissRequest = { showSyncMenu = false }) {
+            listOf(Triple(SyncDirection.MERGE, R.string.sync_merge, Icons.Default.CloudSync),
+                Triple(SyncDirection.UPLOAD, R.string.sync_upload, Icons.Default.CloudUpload),
+                Triple(SyncDirection.DOWNLOAD, R.string.sync_download, Icons.Default.CloudDownload)).forEach { (mode, label, icon) ->
+                DropdownMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) },
+                    onClick = { showSyncMenu = false; onSelect(mode) })
+            }
+        }
+    }
+}
+
+@Composable
 internal fun WebDavSettingsDialog(initialUrl: String, initialUsername: String, initialPassword: String, passwordUnavailable: Boolean,
     resultMessage: String? = null, resultError: Boolean = false, onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit, onTest: (String, String, String) -> Unit, isTesting: Boolean = false, completionId: Long = 0) {
@@ -232,10 +238,32 @@ fun DeviceCard(
     onPinTop: () -> Unit = {},
     onClick: () -> Unit
 ) {
+    ProfileCard(
+        name = device.name, host = device.host, port = device.port, username = device.username,
+        icon = Icons.Default.Computer, badge = "${device.width} × ${device.height}", detail = "TLS · NLA",
+        compact = compact, reorderMode = reorderMode, canMoveUp = canMoveUp, canMoveDown = canMoveDown,
+        onMoveUp = onMoveUp, onMoveDown = onMoveDown, onPinTop = onPinTop, onClick = onClick,
+        notice = {
+            if (device.credentialUnavailable) Text(stringResource(if (device.passwordFormat == 2) R.string.password_missing else R.string.password_locked),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProfileCard(
+    name: String, host: String, port: Int, username: String,
+    icon: ImageVector, badge: String, detail: String, compact: Boolean,
+    reorderMode: Boolean, canMoveUp: Boolean, canMoveDown: Boolean,
+    onMoveUp: () -> Unit, onMoveDown: () -> Unit, onPinTop: () -> Unit, onClick: () -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true,
+    actions: (@Composable () -> Unit)? = null, notice: (@Composable () -> Unit)? = null,
+) {
     Card(
         onClick = onClick,
-        enabled = !reorderMode,
-        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled && !reorderMode,
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         border = BorderStroke(
             1.dp,
@@ -252,68 +280,86 @@ fun DeviceCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(Modifier.size(if (compact) 36.dp else 44.dp), shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Computer, null, modifier = Modifier.size(if (compact) 20.dp else 24.dp)) }
+                    Box(contentAlignment = Alignment.Center) { Icon(icon, null, modifier = Modifier.size(if (compact) 20.dp else 24.dp)) }
                 }
-                Text(device.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (reorderMode) {
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onPinTop, enabled = canMoveUp) {
-                            Icon(Icons.Default.VerticalAlignTop, stringResource(R.string.reorder_pin_top, device.name))
+                            Icon(Icons.Default.VerticalAlignTop, stringResource(R.string.reorder_pin_top, name))
                         }
                         IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-                            Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.reorder_move_up, device.name))
+                            Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.reorder_move_up, name))
                         }
                         IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.reorder_move_down, device.name))
+                            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.reorder_move_down, name))
                         }
                     }
-                } else {
+                } else if (actions != null) actions()
+                else {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                 }
             }
             // A port is an indivisible unit. Full identifiers remain in semantics
             // and on the detail/edit route; visual ellipsis never rewrites them.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(device.host, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(host, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(":${device.port}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(":${port}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, softWrap = false)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)) {
-                    Text("${device.width} × ${device.height}", style = MaterialTheme.typography.labelSmall,
+                    Text(badge, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)) {
-                    Text("TLS · NLA", style = MaterialTheme.typography.labelSmall,
+                if (detail.isNotEmpty()) Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)) {
+                    Text(detail, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }
-                if (device.username.isNotEmpty()) {
-                    Text(device.username, style = MaterialTheme.typography.bodySmall,
+                if (username.isNotEmpty()) {
+                    Text(username, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(vertical = 2.dp))
                 }
             }
-            if (device.credentialUnavailable) Text(stringResource(if (device.passwordFormat == 2) R.string.password_missing else R.string.password_locked),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            notice?.invoke()
         }
     }
 }
 
 @Composable
-internal fun SyncModeDialog(direction: SyncDirection, onDismiss: () -> Unit, onConfirm: (SyncDirection) -> Unit) {
+internal fun SyncModeDialog(direction: SyncDirection, onDismiss: () -> Unit, onConfirm: (SyncDirection) -> Unit) =
+    ProfileSyncDialog(direction, false, onDismiss, onConfirm)
+
+@Composable
+internal fun ProfileSyncDialog(
+    direction: SyncDirection, ssh: Boolean, onDismiss: () -> Unit, onConfirm: (SyncDirection) -> Unit,
+) {
     var includePasswords by remember(direction) { mutableStateOf(false) }
     val download = direction == SyncDirection.DOWNLOAD
     AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.CloudSync, null) }, title = { Text(stringResource(R.string.sync_file_title)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.sync_profile_info))
+            Text(stringResource(if (ssh) R.string.ssh_dav_profile_info else R.string.sync_profile_info))
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(includePasswords, role = Role.Checkbox, onValueChange = { includePasswords = it }),
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(includePasswords, onCheckedChange = null)
-                Text(stringResource(R.string.sync_legacy), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(if (ssh) R.string.ssh_dav_passwords else R.string.sync_legacy), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             }
-            if (includePasswords) ProductNotice(stringResource(if (download) R.string.sync_legacy_download else R.string.sync_legacy_warning), error = true)
-            Text(stringResource(R.string.sync_merge_info), style = MaterialTheme.typography.bodySmall)
+            if (includePasswords) ProductNotice(stringResource(when {
+                ssh && download -> R.string.ssh_dav_password_download
+                ssh -> R.string.ssh_dav_password_warning
+                download -> R.string.sync_legacy_download
+                else -> R.string.sync_legacy_warning
+            }), error = !ssh || !download)
+            val info = when {
+                !ssh -> R.string.sync_merge_info
+                direction == SyncDirection.UPLOAD -> R.string.ssh_dav_upload
+                direction == SyncDirection.DOWNLOAD -> R.string.ssh_dav_download
+                includePasswords -> R.string.ssh_dav_merge
+                else -> R.string.ssh_dav_merge_profiles
+            }
+            Text(stringResource(info), style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = {
         TextButton(onClick = { onConfirm(if (includePasswords) direction.withPasswords() else direction) }, modifier = Modifier.heightIn(min = 48.dp)) {

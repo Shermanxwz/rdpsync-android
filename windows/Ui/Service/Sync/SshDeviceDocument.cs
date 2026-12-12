@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 
 namespace _1RM.Service.Sync;
 
-internal enum SshPasswordSyncMode { Merge, Upload, Download }
+internal enum SshSyncMode { Merge, Upload, Download }
 
 // Only used for an explicit password transfer. Never put this object in a catalog, log or merge ancestor.
 internal sealed class SshDeviceDocument(IReadOnlyList<SshProfileWire> profiles,
@@ -71,11 +71,11 @@ internal sealed class SshDeviceDocument(IReadOnlyList<SshProfileWire> profiles,
 
     // The coordinator checks immutable UUID bindings (including deleted rows) before combining lists.
     // Download retains local-only hosts. A missing password never deletes a local credential.
-    internal SshDeviceDocument Combine(SshDeviceDocument remote, SshPasswordSyncMode mode)
+    internal SshDeviceDocument Combine(SshDeviceDocument remote, SshSyncMode mode)
     {
-        if (mode == SshPasswordSyncMode.Upload) return this;
-        var preferred = mode == SshPasswordSyncMode.Download ? remote : this;
-        var other = mode == SshPasswordSyncMode.Download ? this : remote;
+        if (mode == SshSyncMode.Upload) return this;
+        var preferred = mode == SshSyncMode.Download ? remote : this;
+        var other = mode == SshSyncMode.Download ? this : remote;
         var rows = preferred.Profiles.Concat(other.Profiles).DistinctBy(p => p.Id)
             .OrderBy(p => p.SortOrder).ThenBy(p => p.Id, StringComparer.Ordinal).ToArray();
         var secrets = new Dictionary<string, string>(other.Passwords, StringComparer.Ordinal);

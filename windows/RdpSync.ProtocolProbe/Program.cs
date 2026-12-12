@@ -62,19 +62,24 @@ try
     var verified = await trust.ResolvePinAsync(endpoint, (presented, _) =>
         Task.FromResult<string?>(presented.Fingerprint == pin ? pin : null), token);
     Require(verified == pin);
-    stage = "changed-key";
-    try
-    {
-        using var wrong = await NativeSshSession.ConnectPasswordAsync(endpoint.Host, port, user, sshPassword,
-            SshHostFingerprint.Calculate(new byte[32]), token);
-        throw new InvalidDataException();
-    }
-    catch (SshFingerprintRequired e) { Require(e.Presented == pin); }
-
-    stage = "ssh-pty";
+    // Simulate an old pin on another device. Approve only the key from the independent fixture.
+    // The rejected handshake must not authenticate. Acceptance resumes the same terminal request once.
+    var oldPin = SshHostFingerprint.Calculate(new byte[32]);
+    var pins = new Pins();
+    pins.SaveFirst(endpoint, oldPin);
+    var returning = new SshTrustCoordinator(pins);
+    int reviews = 0;
+    stage = "changed-key-then-pty";
     using (var channel = await SshTerminalChannel.OpenVerifiedAsync(
-        ct => NativeSshSession.ConnectPasswordAsync(endpoint.Host, port, user, sshPassword, verified, ct), 80, 24, token))
+        ct => returning.ConnectAfterTrustAsync(endpoint, (shown, _) =>
+        {
+            Require(++reviews == 1 && shown.Endpoint == endpoint && shown.PreviousFingerprint == oldPin &&
+                shown.Fingerprint == pin && pins.Read(endpoint) == oldPin);
+            return Task.FromResult<string?>(shown.Fingerprint);
+        }, (approved, cancel) => NativeSshSession.ConnectPasswordAsync(
+            endpoint.Host, port, user, sshPassword, approved, cancel), ct), 80, 24, token))
     {
+        Require(reviews == 1 && pins.Read(endpoint) == pin);
         await channel.ResizeAsync(105, 36, token);
         var output = new MemoryStream();
         var read = channel.ReadOutputAsync((bytes, _) =>
@@ -90,7 +95,9 @@ try
 
     stage = "read-only-sftp";
     using var auth = new PasswordAuthenticationMethod(user, sshPassword);
-    var page = await ReadOnlySftp.HomeAsync(endpoint, user, verified, auth, token);
+    var page = await returning.ConnectAfterTrustAsync(endpoint,
+        (_, _) => throw new InvalidDataException("Unexpected second approval."),
+        (saved, ct) => ReadOnlySftp.HomeAsync(endpoint, user, saved, auth, ct), token);
     Require(!page.Limited && page.Items.Single() is { Name: "roundtrip.txt", Bytes: 5, Link: false, Directory: false });
     stage = "write-windows-password";
     var updated = new Dictionary<string, string> { [login.Id] = sshPassword + " 新 " };
@@ -109,10 +116,15 @@ static void Require(bool valid)
     if (!valid) throw new InvalidDataException();
 }
 
-sealed class Pins : ISshHostPins
+sealed class Pins : IReplaceableSshHostPins
 {
     private string? _pin;
     public string? Read(SshEndpoint endpoint) => _pin;
+    public void Replace(SshEndpoint endpoint, string expected, string replacement)
+    {
+        if (_pin != expected) throw new InvalidOperationException();
+        _pin = replacement;
+    }
     public void SaveFirst(SshEndpoint endpoint, string fingerprint)
     {
         if (_pin != null) throw new InvalidOperationException();

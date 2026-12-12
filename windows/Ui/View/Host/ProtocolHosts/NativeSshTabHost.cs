@@ -148,8 +148,8 @@ internal sealed class NativeSshTabHost : HostBase
             if (_active == current && !ct.IsCancellationRequested)
                 _renderer.ShowStatus(failure switch
                 {
-                    SshFingerprintRequired => "主机指纹已更改，已阻止认证。请独立核实后再重置信任。",
-                    SshHostTrustException => "未通过主机指纹核验，未登录。",
+                    SshFingerprintRequired => "连接期间主机指纹再次变化，请重新连接。",
+                    SshHostTrustException => "未信任此主机，已取消连接。",
                     OperationCanceledException => "已取消连接。",
                     _ => "SSH 连接失败，请检查网络、用户名和本机凭据。"
                 });

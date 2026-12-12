@@ -24,6 +24,55 @@ public sealed class SshProfileSyncCoordinatorTests
         new(id, name, "ssh.example.invalid", 22, "ssh-user", "", Array.Empty<string>(), "", "", 0);
 
     [TestMethod]
+    public async Task DirectSyncFromLocalDoesNotRequireAnImportAndScopesTheAncestor()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        using var server = new FakeDav((request, n) => request.Method == HttpMethod.Put
+            ? new HttpResponseMessage(HttpStatusCode.NoContent) : n == 1
+            ? Document("W/\"v1\"", Row(Id1, "remote")) : Document("\"v2\""));
+        using var client = new HttpClient(server);
+        try
+        {
+            var local = SshProfileSyncCoordinator.LocalOnly(dir.FullName);
+            local.ReplaceLocalMetadata(new[] { Row(Id1, "original"), Row(Id2, "extra") });
+            SshProfileSyncCoordinator Direct(string user) => SshProfileSyncCoordinator.ForLocalSync(
+                new SshProfileDav(Dav, user, "fixture-password", client), dir.FullName);
+            await Direct("account-one").ReconcileAsync(mode: SshSyncMode.Download);
+            Assert.AreEqual(1, server.Requests.Count);
+            var rows = local.ReadLocalMetadata();
+            Assert.AreEqual(2, rows.Count);
+            Assert.AreEqual("remote", rows.Single(r => r.Id == Id1).Name);
+            // A different account starts with no ancestor. Its empty list cannot delete local rows.
+            await Direct("account-two").ReconcileAsync();
+            Assert.AreEqual(2, server.LastUploaded!.Count);
+            Assert.AreEqual(new Req(HttpMethod.Put, "\"v2\"", ""), server.Requests.Last());
+            var state = File.ReadAllText(Directory.GetFiles(dir.FullName, "*.json").Single());
+            Assert.IsFalse(state.Contains("account-two") || state.Contains(Dav));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task OneWayMetadataDownloadRetainsLocalOnlyRowsAndUploadUsesIfMatch()
+    {
+        using var sandbox = new LocalFixture();
+        using var fake = new FakeDav((request, _) => request.Method == HttpMethod.Put
+            ? new HttpResponseMessage(HttpStatusCode.NoContent) : Document("\"cloud\"", Row(Id1, "peer")));
+        using var client = new HttpClient(fake);
+        var store = sandbox.Open(client);
+        store.ReplaceLocalMetadata(new[] { Row(Id2, "local") });
+        await store.ReconcileAsync(mode: SshSyncMode.Download);
+        Assert.AreEqual(1, fake.Requests.Count);
+        Assert.AreEqual(2, store.ReadLocalMetadata().Count);
+        await store.ReconcileAsync();
+        Assert.AreEqual(2, fake.LastUploaded!.Count);
+        store.ReplaceLocalMetadata(new[] { Row(Id2, "upload") });
+        await store.ReconcileAsync(mode: SshSyncMode.Upload);
+        Assert.AreEqual("upload", fake.LastUploaded!.Single().Name);
+        Assert.AreEqual(new Req(HttpMethod.Put, "\"cloud\"", ""), fake.Requests.Last());
+    }
+
+    [TestMethod]
     public async Task ReopenedCatalogMergesUsingThePersistedAncestor()
     {
         using var sandbox = new LocalFixture();

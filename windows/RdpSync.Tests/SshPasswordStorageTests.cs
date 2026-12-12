@@ -18,6 +18,62 @@ namespace RdpSync.Tests;
 public sealed class SshPasswordStorageTests
 {
     [TestMethod]
+    public async Task DirectPasswordSyncFromTheLocalListNeedsNoCopyOrAccountCatalog()
+    {
+        var sender = Directory.CreateTempSubdirectory();
+        var receiver = Directory.CreateTempSubdirectory();
+        using var server = new SshPasswordDavFixture();
+        using var client = new HttpClient(server);
+        try
+        {
+            var row = Row();
+            var secret = Guid.NewGuid().ToString();
+            var local = SshProfileSyncCoordinator.LocalOnly(sender.FullName);
+            local.ReplaceLocalMetadata(new[] { row }, passwordId: row.Id, newPassword: secret);
+            SshProfileSyncCoordinator Direct(DirectoryInfo dir) => SshProfileSyncCoordinator.ForLocalSync(
+                new SshProfileDav(SshPasswordDavFixture.Url, "test", "fixture", client), dir.FullName);
+            var sent = await Direct(sender).SyncPasswordsAsync(SshSyncMode.Merge, local.ReadLocalMetadata());
+            Assert.AreEqual(1, sent.Passwords);
+            var destination = Direct(receiver);
+            var received = await destination.SyncPasswordsAsync(SshSyncMode.Download, destination.ReadLocalMetadata());
+            Assert.AreEqual(1, received.Changed);
+            Assert.AreEqual(1, server.Writes);
+            var reopened = SshProfileSyncCoordinator.LocalOnly(receiver.FullName);
+            var login = new SshDeviceCredentials(receiver.FullName, reopened.Scope, reopened.ReadLocalMetadata().Single());
+            using var value = login.ReadForTransfer(login.Capture()!, null);
+            Assert.IsTrue(value.Password == secret);
+            Assert.AreEqual(0, SshPasswordDavFixture.Open(receiver, client).ReadLocalMetadata().Count);
+        }
+        finally { sender.Delete(true); receiver.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task SavedLoginRebindsAfterAnApprovedChangeButCannotResurrectDeletedCredentials()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var stored = new SshDeviceCredentials(dir.FullName, "local", Row());
+            var oldPin = SshHostFingerprint.Calculate(new byte[] { 11 });
+            var newPin = SshHostFingerprint.Calculate(new byte[] { 12 });
+            using var original = new SshLogin(Guid.NewGuid().ToString());
+            stored.Save(original, oldPin);
+            using var loaded = stored.Load(oldPin);
+            await Assert.ThrowsExceptionAsync<IOException>(() => loaded.AuthenticateAsync<int>(newPin,
+                () => Task.FromException<int>(new IOException()), CancellationToken.None, changedKey: true));
+            Assert.ThrowsException<CryptographicException>(() => stored.Load(newPin));
+            await loaded.AuthenticateAsync(newPin, () => Task.FromResult(true), CancellationToken.None, changedKey: true);
+            using var rebound = stored.Load(newPin);
+            Assert.IsTrue(rebound.Password == original.Password);
+            Assert.ThrowsException<CryptographicException>(() => stored.Load(oldPin));
+            stored.Forget();
+            await rebound.AuthenticateAsync(oldPin, () => Task.FromResult(true), CancellationToken.None, changedKey: true);
+            Assert.IsFalse(stored.Exists);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task SaveBeforeLoginCopyUploadAndReopenOnAnotherDevice()
     {
         var first = Directory.CreateTempSubdirectory();
@@ -35,12 +91,12 @@ public sealed class SshPasswordStorageTests
             Assert.AreEqual((1, 0), cloud.ImportLocal(cloud.ReadLocalMetadata(), localRows, false));
             Assert.AreEqual((0, 1), cloud.ImportLocal(cloud.ReadLocalMetadata(), localRows, true));
             Assert.AreEqual(0, server.Writes);
-            var pushed = await cloud.SyncPasswordsAsync(SshPasswordSyncMode.Upload, cloud.ReadLocalMetadata());
+            var pushed = await cloud.SyncPasswordsAsync(SshSyncMode.Upload, cloud.ReadLocalMetadata());
             Assert.AreEqual(1, pushed.Passwords);
             Assert.IsTrue(SshDeviceDocument.Decode(server.Data!).Passwords[row.Id] == secret);
 
             var receiver = SshPasswordDavFixture.Open(second, client);
-            var received = await receiver.SyncPasswordsAsync(SshPasswordSyncMode.Download, receiver.ReadLocalMetadata());
+            var received = await receiver.SyncPasswordsAsync(SshSyncMode.Download, receiver.ReadLocalMetadata());
             Assert.AreEqual(1, received.Changed);
             Assert.AreEqual(1, server.Writes);
             foreach (var dir in new[] { first, second })

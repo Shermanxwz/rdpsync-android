@@ -79,25 +79,25 @@ internal class SshPasswordBatch(
 internal fun syncSshPasswords(
     current: SshLocalSyncState,
     dav: SshProfileDav,
-    mode: SshPasswordSyncMode,
+    mode: SshSyncMode,
     batch: SshPasswordBatch,
     persist: (ByteArray) -> Unit,
 ): SshManualSyncResult {
     val snapshot = dav.loadDevices()
-    if (snapshot.missing && mode == SshPasswordSyncMode.DOWNLOAD) throw SshPasswordFileMissing()
+    if (snapshot.missing && mode == SshSyncMode.DOWNLOAD) throw SshPasswordFileMissing()
     // Detect redirected IDs, including previously deleted rows, before loading credentials or writing anything.
     val bound = current.withProfiles(current.profiles).withProfiles(snapshot.profiles)
     val remote = SshDeviceDocument(snapshot.profiles, snapshot.passwords)
-    val local = if (mode == SshPasswordSyncMode.DOWNLOAD) emptyMap() else batch.readPasswords(current.profiles)
+    val local = if (mode == SshSyncMode.DOWNLOAD) emptyMap() else batch.readPasswords(current.profiles)
     val combined = SshDeviceDocument(current.profiles, local).combine(remote, mode)
     // The metadata-only file keeps its own independent ancestor.
     val encoded = SshLocalStateCodec.encode(bound.withProfiles(combined.profiles))
-    if (mode != SshPasswordSyncMode.UPLOAD) {
+    if (mode != SshSyncMode.UPLOAD) {
         remote.passwords.forEach { (id, password) ->
-            batch.stage(id, password, replacePassword = mode == SshPasswordSyncMode.DOWNLOAD)
+            batch.stage(id, password, replacePassword = mode == SshSyncMode.DOWNLOAD)
         }
     }
-    val push = mode != SshPasswordSyncMode.DOWNLOAD &&
+    val push = mode != SshSyncMode.DOWNLOAD &&
         (combined.encode() != remote.encode() || snapshot.missing && combined.profiles.isNotEmpty())
     if (push) {
         try { dav.saveDevices(combined, snapshot) }

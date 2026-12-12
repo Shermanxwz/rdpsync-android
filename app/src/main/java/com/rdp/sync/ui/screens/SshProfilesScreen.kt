@@ -4,7 +4,6 @@ package com.rdp.sync.ui.screens
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
@@ -21,10 +20,22 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.RadioButton
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,7 +96,8 @@ import com.rdp.sync.network.ssh.SshDavConflict
 import com.rdp.sync.network.ssh.SshDavReadOnly
 import com.rdp.sync.network.ssh.SshDavSettingsChanged
 import com.rdp.sync.network.ssh.SshManualSyncResult
-import com.rdp.sync.network.ssh.SshPasswordSyncMode
+import com.rdp.sync.manager.SyncDirection
+import com.rdp.sync.network.ssh.SftpPath
 import com.rdp.sync.network.ssh.SshPasswordFileMissing
 import com.rdp.sync.network.ssh.SshKeyAlreadySaved
 import com.rdp.sync.network.ssh.SshCredentialUnavailable
@@ -108,11 +120,13 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
+private class HostKeyRequest(val prompt: HostPinPrompt, val release: () -> Unit = {}, val resume: () -> Unit)
+
 private data class EditHost(val source: SshProfileWire? = null)
 
 @Composable
 private fun SshHostFilters(label: String, choices: List<String>, selected: String?, select: (String?) -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp)) {
+    Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items((listOfNotNull(selected) + choices).distinct(), key = { it }) { value ->
@@ -128,7 +142,8 @@ private fun SshHostFilters(label: String, choices: List<String>, selected: Strin
 internal fun SshProfilesScreen(
     onBack: () -> Unit,
     davTarget: SshDavConfirmationTarget? = null,
-    onSync: (suspend (SshDavConfirmationTarget, SshPasswordSyncMode?, List<SshProfileWire>) -> SshManualSyncResult)? = null,
+    onSettings: () -> Unit = {},
+    onSync: (suspend (SshDavConfirmationTarget, SyncDirection, List<SshProfileWire>) -> SshManualSyncResult)? = null,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext
@@ -142,14 +157,14 @@ internal fun SshProfilesScreen(
     var edit by remember { mutableStateOf<EditHost?>(null) }
     var deleteTarget by remember { mutableStateOf<SshProfileWire?>(null) }
     var credentialTarget by remember { mutableStateOf<SshProfileWire?>(null) }
-    var pin by remember { mutableStateOf<HostPinPrompt?>(null) }
-    var terminalReview by remember { mutableStateOf<SshProfileWire?>(null) }
+    var pin by remember { mutableStateOf<HostKeyRequest?>(null) }
+    var credentialResume by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var sftpStart by remember { mutableStateOf(SftpPath.Root) }
     var sftpProfile by remember { mutableStateOf<SshProfileWire?>(null) }
     var terminalProfile by remember { mutableStateOf<SshProfileWire?>(null) }
     var message by remember { mutableStateOf<Int?>(null) }
-    var sshSyncPrompt by remember { mutableStateOf<SshDavConfirmationTarget?>(null) }
-    var sshLastSync by remember { mutableStateOf<SshManualSyncResult?>(null) }
-    var includePasswords by remember(davTarget) { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { pin?.release?.invoke() } }
 
     LaunchedEffect(repo) {
         try {
@@ -163,6 +178,7 @@ internal fun SshProfilesScreen(
         busy = true
         message = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var handedOff = false
             try {
                 val tested = withContext(Dispatchers.IO) {
                     val auth = provided ?: secrets.load(UUID.fromString(profile.id))
@@ -170,16 +186,22 @@ internal fun SshProfilesScreen(
                         try {
                             transport.connect(SshEndpoint.of(profile.host, profile.port), profile.username, auth).use { }
                             true
-                        } finally { auth.clearCredential() }
+                        } finally { if (provided == null) auth.clearCredential() }
                     }
                 }
                 message = if (tested) R.string.ssh_hosts_tested else R.string.ssh_hosts_credential_needed
-                if (!tested) credentialTarget = profile
+                if (!tested) {
+                    credentialResume = { test(profile, null) }
+                    credentialTarget = profile
+                }
             } catch (challenge: HostPinRequired) {
-                pin = challenge.prompt
+                handedOff = true
+                pin = HostKeyRequest(challenge.prompt, release = { provided?.clearCredential() }) {
+                    test(profile, provided)
+                }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { message = R.string.ssh_hosts_connection_error }
-            finally { provided?.clearCredential(); busy = false }
+            finally { if (!handedOff) provided?.clearCredential(); busy = false }
         }
     }
 
@@ -191,7 +213,6 @@ internal fun SshProfilesScreen(
         scope.launch {
             try {
                 listings = withContext(Dispatchers.IO) { change(expected) }
-                sshLastSync = null
                 message = R.string.ssh_hosts_saved
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: SshKeyAlreadySaved) { message = R.string.ssh_dav_key_in_use }
@@ -216,270 +237,190 @@ internal fun SshProfilesScreen(
                     .any { it.contains(needle, ignoreCase = true) })
         }
     }
+    val compact = LocalConfiguration.current.screenWidthDp <= 400
     val colors = MaterialTheme.colorScheme
+    var search by remember { mutableStateOf(false) }
+    var reorder by remember { mutableStateOf(false) }
+    var syncPrompt by remember { mutableStateOf<Pair<SshDavConfirmationTarget, SyncDirection>?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        val text = message ?: return@LaunchedEffect
+        snackbar.showSnackbar(context.getString(text))
+        message = null
+    }
+    LaunchedEffect(listings.size) { if (listings.size < 2) reorder = false }
+    fun clearSearch() { query = ""; selectedGroup = null; selectedTag = null; search = false }
+    fun showCredentials(host: SshProfileWire, afterSave: (() -> Unit)? = null) {
+        credentialResume = afterSave
+        credentialTarget = host
+    }
+    fun addHost() { clearSearch(); edit = EditHost() }
+    val canAdd = ready && !busy && listings.size < 500
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) { Snackbar(it, Modifier.testTag("ssh_status")) } },
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.ssh_hosts_title)) },
+                title = { Text(stringResource(R.string.ssh_hosts_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ssh_hosts_back))
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { edit = EditHost() },
-                        enabled = ready && !busy && listings.size < 500,
-                        modifier = Modifier.testTag("ssh_add_host"),
-                    ) { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.ssh_hosts_add)) }
+                    if (listings.isNotEmpty() && !reorder) {
+                        IconButton(onClick = { if (search) clearSearch() else search = true }) {
+                            Icon(if (search) Icons.Default.Close else Icons.Default.Search,
+                                stringResource(if (search) R.string.ssh_hosts_clear_filters else R.string.ssh_hosts_search))
+                        }
+                    }
+                    if (listings.size > 1) {
+                        IconButton(enabled = !busy, onClick = { clearSearch(); reorder = !reorder }) {
+                            Icon(if (reorder) Icons.Default.Check else Icons.Default.SwapVert,
+                                stringResource(if (reorder) R.string.reorder_done else R.string.reorder_devices))
+                        }
+                    }
+                    ProfileSyncMenu(ready && !busy && !reorder && onSync != null, syncing) { direction ->
+                        if (davTarget == null) onSettings() else syncPrompt = davTarget to direction
+                    }
+                    IconButton(enabled = !busy, onClick = onSettings) {
+                        Icon(Icons.Default.Settings, stringResource(R.string.settings))
+                    }
                 },
             )
         },
+        bottomBar = {
+            if (listings.isNotEmpty() && !reorder) Surface(color = colors.surface) {
+                Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), contentAlignment = Alignment.Center) {
+                    Row(Modifier.widthIn(max = 840.dp).fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        ExtendedFloatingActionButton(
+                            onClick = { if (canAdd) addHost() },
+                            modifier = (if (compact) Modifier.fillMaxWidth() else Modifier).testTag("ssh_add_host"),
+                            icon = { Icon(Icons.Default.Add, null) }, text = { Text(stringResource(R.string.ssh_hosts_add)) },
+                        )
+                    }
+                }
+            }
+        },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().testTag("ssh_profiles_list"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                OutlinedTextField(value = query, onValueChange = { query = it.take(128) },
-                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("ssh_host_search"),
-                    label = { Text(stringResource(R.string.ssh_hosts_search)) }, singleLine = true,
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty() || selectedGroup != null || selectedTag != null) {
-                            IconButton(onClick = { query = ""; selectedGroup = null; selectedTag = null }) {
-                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.ssh_hosts_clear_filters))
-                            }
-                        }
-                    },
-                )
-            }
-            if (groups.isNotEmpty() || selectedGroup != null) item {
-                SshHostFilters(stringResource(R.string.ssh_hosts_filter_group), groups, selectedGroup) { selectedGroup = it }
-            }
-            if (tags.isNotEmpty() || selectedTag != null) item {
-                SshHostFilters(stringResource(R.string.ssh_hosts_filter_tag), tags, selectedTag) { selectedTag = it }
-            }
-            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            message?.let { id ->
-                item { Text(stringResource(id), Modifier.padding(horizontal = 16.dp).testTag("ssh_status")) }
-            }
-            item {
-                Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.ssh_dav_title), style = MaterialTheme.typography.titleMedium)
-                        if (davTarget == null) {
-                            Text(stringResource(R.string.ssh_dav_unconfigured))
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = includePasswords, onCheckedChange = { includePasswords = it },
-                                    enabled = !busy, modifier = Modifier.testTag("ssh_dav_passwords"))
-                                Text(stringResource(R.string.ssh_dav_passwords))
-                            }
-                            Text(stringResource(R.string.ssh_dav_destination,
-                                if (includePasswords) davTarget.passwordFileUrl else davTarget.fileUrl))
-                            Text(stringResource(R.string.ssh_dav_account, davTarget.username))
-                        }
-                        sshLastSync?.let { result ->
-                            Text(stringResource(R.string.ssh_dav_count, result.profiles.size))
-                            result.passwordCount?.let { count ->
-                                Text(stringResource(R.string.ssh_dav_password_result, count,
-                                    result.changedPasswords, result.skippedKeys))
-                            }
-                        }
-                        TextButton(
-                            onClick = { sshSyncPrompt = davTarget },
-                            enabled = ready && !busy && davTarget != null && onSync != null,
-                            modifier = Modifier.testTag("ssh_dav_review"),
-                        ) { Text(stringResource(R.string.ssh_dav_review)) }
+            LazyColumn(
+                modifier = Modifier.widthIn(max = 840.dp).fillMaxSize().testTag("ssh_profiles_list"),
+                contentPadding = PaddingValues(if (compact) 16.dp else 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+            ) {
+                if (search) {
+                    item {
+                        OutlinedTextField(value = query, onValueChange = { query = it.take(128) },
+                            modifier = Modifier.fillMaxWidth().testTag("ssh_host_search"),
+                            label = { Text(stringResource(R.string.ssh_hosts_search)) }, singleLine = true,
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        )
                     }
-                }
-            }
-            if (ready && visibleHosts.isEmpty()) item {
-                Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ProductIcon(Icons.Default.Terminal)
-                        Text(stringResource(if (listings.isEmpty()) R.string.ssh_hosts_empty else R.string.ssh_hosts_no_matches),
-                            style = MaterialTheme.typography.titleMedium)
+                    if (groups.isNotEmpty()) item {
+                        SshHostFilters(stringResource(R.string.ssh_hosts_filter_group), groups, selectedGroup) { selectedGroup = it }
                     }
+                    if (tags.isNotEmpty()) item {
+                        SshHostFilters(stringResource(R.string.ssh_hosts_filter_tag), tags, selectedTag) { selectedTag = it }
+                    }
+                } else if (listings.isNotEmpty()) item {
+                    Text(stringResource(if (reorder) R.string.reorder_hint else R.string.profiles_count, listings.size),
+                        style = MaterialTheme.typography.bodyMedium, color = if (reorder) colors.primary else colors.onSurfaceVariant)
                 }
-            }
-            items(visibleHosts, key = { it.id }) { host ->
-                Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!ready || (busy && !syncing)) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (ready && visibleHosts.isEmpty()) item {
+                    Card(colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
+                        shape = MaterialTheme.shapes.large) {
+                        Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                             ProductIcon(Icons.Default.Terminal)
-                            Column(Modifier.weight(1f)) {
-                                Text("SSH  ·  " + host.name, style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${host.username} @ [${host.host}]:${host.port}", fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                            }
+                            Text(stringResource(if (listings.isEmpty()) R.string.ssh_hosts_empty else R.string.ssh_hosts_no_matches),
+                                style = MaterialTheme.typography.titleMedium)
+                            if (listings.isEmpty()) Button(
+                                onClick = ::addHost, enabled = canAdd,
+                                modifier = Modifier.heightIn(min = 56.dp).fillMaxWidth().testTag("ssh_add_host"),
+                            ) { Text(stringResource(R.string.ssh_hosts_add)) }
                         }
-                        val hostLabels = (listOf(host.group).filter { it.isNotBlank() } + host.tags).take(6)
-                        if (hostLabels.isNotEmpty()) Text(hostLabels.joinToString("  ·  "),
-                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            IconButton(onClick = { terminalReview = host }, enabled = !busy,
-                                modifier = Modifier.testTag("ssh_terminal_review_" + host.id)) {
-                                Icon(Icons.Default.Terminal, contentDescription = stringResource(R.string.ssh_terminal_label),
-                                    tint = colors.primary)
-                            }
-                            IconButton(onClick = { sftpProfile = host }, enabled = !busy,
+                    }
+                }
+                itemsIndexed(visibleHosts, key = { _, host -> host.id }) { index, host ->
+                    fun move(to: Int) {
+                        if (to !in visibleHosts.indices || !reorder) return
+                        updateHosts { expected -> repo.update(expected) { it.moveRow(host.id, to) } }
+                    }
+                    ProfileCard(
+                        name = host.name, host = host.host, port = host.port, username = host.username,
+                        icon = Icons.Default.Terminal, badge = "SSH",
+                        detail = (listOf(host.group).filter(String::isNotBlank) + host.tags).take(6).joinToString(" · "),
+                        compact = compact, reorderMode = reorder, enabled = !busy,
+                        canMoveUp = index > 0 && !busy, canMoveDown = index < visibleHosts.lastIndex && !busy,
+                        onMoveUp = { move(index - 1) }, onMoveDown = { move(index + 1) }, onPinTop = { move(0) },
+                        onClick = { terminalProfile = host }, modifier = Modifier.testTag("ssh_connect_" + host.id),
+                        actions = {
+                            IconButton(onClick = { sftpStart = SftpPath.Root; sftpProfile = host }, enabled = !busy,
                                 modifier = Modifier.testTag("ssh_sftp_open_" + host.id)) {
-                                Icon(Icons.Default.Folder, contentDescription = stringResource(R.string.sftp_open_preview))
-                            }
-                            IconButton(onClick = { edit = EditHost(host) }, enabled = !busy) {
-                                Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.ssh_hosts_edit))
+                                Icon(Icons.Default.Folder, stringResource(R.string.sftp_open_preview))
                             }
                             Box {
                                 var options by remember(host.id) { mutableStateOf(false) }
                                 IconButton(onClick = { options = true }, enabled = !busy) {
-                                    Icon(Icons.Default.MoreVert,
-                                        contentDescription = stringResource(R.string.ssh_host_actions, host.name))
+                                    Icon(Icons.Default.MoreVert, stringResource(R.string.ssh_host_actions, host.name))
                                 }
                                 DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                                    val index = visibleHosts.indexOf(host)
-                                    for (offset in listOf(-1, 1)) {
-                                        val other = visibleHosts.getOrNull(index + offset)
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(if (offset < 0) R.string.ssh_move_up else R.string.ssh_move_down)) },
-                                            enabled = !busy && other != null,
-                                            onClick = {
-                                                options = false
-                                                if (other != null) updateHosts { expected ->
-                                                    repo.update(expected) { it.exchangeRows(host.id, other.id) }
-                                                }
-                                            },
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.delete), color = colors.error) },
-                                        enabled = !busy,
-                                        onClick = { options = false; deleteTarget = host },
-                                    )
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.ssh_hosts_edit)) },
+                                        leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                        onClick = { options = false; edit = EditHost(host) })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.ssh_hosts_credentials_any)) },
+                                        leadingIcon = { Icon(Icons.Default.Key, null) },
+                                        onClick = { options = false; showCredentials(host) })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.ssh_hosts_test)) },
+                                        leadingIcon = { Icon(Icons.Default.NetworkCheck, null) },
+                                        onClick = { options = false; test(host, null) })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = colors.error) },
+                                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = colors.error) },
+                                        onClick = { options = false; deleteTarget = host })
                                 }
                             }
-                        }
-                        TextButton(onClick = { credentialTarget = host }, enabled = !busy) {
-                            Text(stringResource(R.string.ssh_hosts_credentials_any))
-                        }
-                        TextButton(onClick = { test(host, null) }, enabled = !busy) {
-                            Text(stringResource(R.string.ssh_hosts_test))
-                        }
-                    }
+                        },
+                    )
                 }
             }
         }
+    }
+
+    syncPrompt?.let { (expected, direction) ->
+        val confirmedRows = remember { listings }
+        ProfileSyncDialog(direction, ssh = true, onDismiss = { syncPrompt = null }) { choice ->
+            syncPrompt = null
+            val sync = onSync ?: return@ProfileSyncDialog
+            busy = true
+            syncing = true
+            message = null
+            scope.launch {
+                try {
+                    val result = sync(expected, choice, confirmedRows)
+                    listings = result.profiles
+                    clearSearch()
+                    val summary = if (result.passwordCount != null) context.getString(
+                        R.string.ssh_dav_password_result, result.passwordCount, result.changedPasswords, result.skippedKeys,
+                    ) else context.getString(if (result.uploaded) R.string.ssh_dav_uploaded else R.string.ssh_dav_synced)
+                    scope.launch { snackbar.showSnackbar(summary) }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (failure: Exception) {
+                    message = when (failure) {
+                        is SshDavSettingsChanged -> R.string.ssh_dav_settings_changed
+                        is SshProfileMergeConflict, is SshDavConflict -> R.string.ssh_dav_conflict
+                        is SshProfileIdentityConflict -> R.string.ssh_dav_identity
+                        is SshDavReadOnly -> R.string.ssh_dav_no_etag
+                        is SshPasswordFileMissing -> R.string.ssh_dav_missing
+                        is SshCredentialUnavailable -> R.string.ssh_dav_locked
+                        is SshManualSyncWriteUncertain -> R.string.ssh_dav_uncertain
+                        else -> R.string.ssh_dav_failed
+                    }
+                } finally { syncing = false; busy = false }
+            }
         }
     }
 
-    sshSyncPrompt?.let { expected ->
-        var mode by remember { mutableStateOf(SshPasswordSyncMode.MERGE) }
-        val withPasswords = remember { includePasswords }
-        val confirmedRows = remember { listings }
-        AlertDialog(
-            onDismissRequest = { sshSyncPrompt = null },
-            title = { Text(stringResource(if (withPasswords) R.string.ssh_dav_password_title else R.string.ssh_dav_confirm_title)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.ssh_dav_destination,
-                        if (withPasswords) expected.passwordFileUrl else expected.fileUrl))
-                    Text(stringResource(R.string.ssh_dav_account, expected.username))
-                    if (withPasswords) {
-                        Text(stringResource(R.string.ssh_dav_password_warning, confirmedRows.size), color = colors.error)
-                        SshPasswordSyncMode.entries.forEach { choice ->
-                            val title = when (choice) {
-                                SshPasswordSyncMode.MERGE -> R.string.ssh_dav_merge
-                                SshPasswordSyncMode.UPLOAD -> R.string.ssh_dav_upload
-                                SshPasswordSyncMode.DOWNLOAD -> R.string.ssh_dav_download
-                            }
-                            Row(Modifier.fillMaxWidth().testTag("ssh_dav_${choice.name}").selectable(
-                                selected = choice == mode, role = Role.RadioButton, onClick = { mode = choice },
-                            ).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = choice == mode, onClick = null)
-                                Text(stringResource(title), Modifier.padding(start = 10.dp))
-                            }
-                        }
-                    } else Text(stringResource(R.string.ssh_dav_confirm_body, confirmedRows.size))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy && davTarget == expected && onSync != null,
-                    modifier = Modifier.testTag("ssh_dav_confirm"),
-                    onClick = {
-                        val sync = onSync ?: return@TextButton
-                        val selectedMode = mode.takeIf { withPasswords }
-                        sshSyncPrompt = null
-                        busy = true
-                        message = null
-                        sshLastSync = null
-                        scope.launch {
-                            try {
-                                val result = sync(expected, selectedMode, confirmedRows)
-                                listings = result.profiles
-                                sshLastSync = result
-                                message = when {
-                                    selectedMode != null -> R.string.ssh_dav_password_done
-                                    result.uploaded -> R.string.ssh_dav_uploaded
-                                    else -> R.string.ssh_dav_synced
-                                }
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (failure: Exception) {
-                                message = when (failure) {
-                                    is SshDavSettingsChanged -> R.string.ssh_dav_settings_changed
-                                    is SshProfileMergeConflict, is SshDavConflict -> R.string.ssh_dav_conflict
-                                    is SshProfileIdentityConflict -> R.string.ssh_dav_identity
-                                    is SshDavReadOnly -> R.string.ssh_dav_no_etag
-                                    is SshPasswordFileMissing -> R.string.ssh_dav_missing
-                                    is SshCredentialUnavailable -> R.string.ssh_dav_locked
-                                    is SshManualSyncWriteUncertain -> R.string.ssh_dav_uncertain
-                                    else -> R.string.ssh_dav_failed
-                                }
-                            } finally { busy = false }
-                        }
-                    },
-                ) { Text(stringResource(R.string.ssh_dav_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { sshSyncPrompt = null }) { Text(stringResource(R.string.ssh_hosts_cancel)) } },
-        )
-    }
-
-    terminalReview?.let { profile ->
-        AlertDialog(
-            onDismissRequest = { terminalReview = null },
-            title = { Text(stringResource(R.string.ssh_terminal_label)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.ssh_terminal_endpoint, profile.username, profile.host, profile.port))
-                    Text(stringResource(R.string.ssh_terminal_review_body))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy && listings.any { it == profile },
-                    onClick = { terminalReview = null; terminalProfile = profile },
-                    modifier = Modifier.testTag("ssh_terminal_confirm"),
-                ) { Text(stringResource(R.string.ssh_terminal_open)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { terminalReview = null }, modifier = Modifier.testTag("ssh_terminal_review_cancel")) {
-                    Text(stringResource(R.string.ssh_hosts_cancel))
-                }
-            },
-        )
-    }
-
     terminalProfile?.let { profile ->
-        // Construct only after explicit confirm. The closure holds no plaintext credentials.
         val session = remember(profile, transport, secrets) {
             SshTerminalSession { columns, rows ->
                 // open() is called on Dispatchers.IO. No secret is carried across coroutine dispatch.
@@ -490,12 +431,20 @@ internal fun SshProfilesScreen(
             }
         }
         LaunchedEffect(session) {
-            session.prompt.collect { challenge ->
-                if (challenge != null) {
-                    // Move to the existing typed fingerprint flow; saving never retries automatically.
-                    session.close()
-                    terminalProfile = null
-                    pin = challenge
+            session.status.collect { status ->
+                when (status) {
+                    SshTerminalSession.Status.KEY_CONFIRMATION -> {
+                        val challenge = session.prompt.value ?: return@collect
+                        session.close()
+                        terminalProfile = null
+                        pin = HostKeyRequest(challenge) { terminalProfile = profile }
+                    }
+                    SshTerminalSession.Status.CREDENTIAL_REQUIRED -> {
+                        session.close()
+                        terminalProfile = null
+                        showCredentials(profile) { terminalProfile = profile }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -516,8 +465,16 @@ internal fun SshProfilesScreen(
                 if (profile !in withContext(Dispatchers.IO) { repo.list() }) throw SftpBrowseFailed()
                 reader.list(profile, path)
             },
-            onPinRequired = { challenge -> sftpProfile = null; pin = challenge },
-            onClose = { sftpProfile = null },
+            initialPath = sftpStart,
+            onPinRequired = { challenge, path ->
+                sftpProfile = null
+                pin = HostKeyRequest(challenge) { sftpStart = path; sftpProfile = profile }
+            },
+            onCredentialRequired = {
+                sftpProfile = null
+                showCredentials(profile) { sftpProfile = profile }
+            },
+            onClose = { sftpStart = SftpPath.Root; sftpProfile = null },
         )
     }
 
@@ -556,21 +513,27 @@ internal fun SshProfilesScreen(
     credentialTarget?.let { target ->
         CredentialEditor(
             target = target,
-            onDismiss = { credentialTarget = null },
-            onTest = { auth -> credentialTarget = null; test(target, auth) },
+            connecting = credentialResume != null,
+            onDismiss = { credentialTarget = null; credentialResume = null },
+            onTest = { auth -> credentialTarget = null; credentialResume = null; test(target, auth) },
             onSave = { auth ->
+                val resume = credentialResume
+                credentialResume = null
                 credentialTarget = null
                 busy = true
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         withContext(Dispatchers.IO) { secrets.save(UUID.fromString(target.id), auth) }
-                        message = R.string.ssh_hosts_credential_saved
                     } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { message = R.string.ssh_hosts_storage_error }
-                    finally { auth.clearCredential(); busy = false }
+                    catch (_: Exception) {
+                        message = R.string.ssh_hosts_storage_error
+                        return@launch
+                    } finally { auth.clearCredential(); busy = false }
+                    if (resume == null) message = R.string.ssh_hosts_credential_saved else resume()
                 }
             },
             onForget = {
+                credentialResume = null
                 credentialTarget = null
                 busy = true
                 scope.launch {
@@ -584,44 +547,57 @@ internal fun SshProfilesScreen(
             },
         )
     }
-    pin?.let { prompt ->
-        var independentlyVerified by remember(prompt) { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { pin = null },
-            title = { Text(stringResource(if (prompt.changed) R.string.ssh_hosts_changed_title else R.string.ssh_hosts_unknown_title)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(prompt.endpoint.pinId, fontFamily = FontFamily.Monospace)
-                    Text(stringResource(if (prompt.changed) R.string.ssh_hosts_changed_help else R.string.ssh_hosts_unknown_help))
-                    prompt.previousFingerprint?.let { prior ->
-                        Text(stringResource(R.string.ssh_hosts_previous, prior), fontFamily = FontFamily.Monospace)
-                    }
-                    Text(stringResource(R.string.ssh_hosts_presented, prompt.presentedFingerprint), fontFamily = FontFamily.Monospace)
-                    OutlinedTextField(independentlyVerified, { independentlyVerified = it.take(60) }, singleLine = true,
-                        label = { Text(stringResource(R.string.ssh_hosts_verified_input)) })
+    pin?.let { request ->
+        SshHostKeyDialog(request.prompt, busy, onCancel = {
+            pin = null
+            request.release()
+        }, onTrust = {
+            if (busy) return@SshHostKeyDialog
+            busy = true
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                var accepted = false
+                try {
+                    accepted = withContext(Dispatchers.IO) { transport.trustDisplayedPin(request.prompt) }
+                    if (!accepted) message = R.string.ssh_hosts_pin_stale
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { message = R.string.ssh_hosts_storage_error }
+                finally {
+                    pin = null
+                    busy = false
+                    if (!accepted) request.release()
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pin = null
-                        busy = true
-                        scope.launch {
-                            try {
-                                val saved = withContext(Dispatchers.IO) { transport.trustDisplayedPin(prompt) }
-                                message = if (saved) R.string.ssh_hosts_pin_saved else R.string.ssh_hosts_pin_stale
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { message = R.string.ssh_hosts_storage_error }
-                            finally { busy = false }
-                        }
-                    },
-                    enabled = independentlyVerified.trim() == prompt.presentedFingerprint,
-                    modifier = Modifier.testTag("ssh_fingerprint_confirm"),
-                ) { Text(stringResource(R.string.ssh_hosts_verify_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { pin = null }) { Text(stringResource(R.string.ssh_hosts_cancel)) } },
-        )
+                if (accepted) request.resume()
+            }
+        })
     }
+}
+
+@Composable
+internal fun SshHostKeyDialog(prompt: HostPinPrompt, busy: Boolean, onCancel: () -> Unit, onTrust: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { if (!busy) onCancel() },
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text(stringResource(if (prompt.changed) R.string.ssh_hosts_changed_title else R.string.ssh_hosts_unknown_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(prompt.endpoint.pinId, style = MaterialTheme.typography.titleMedium)
+                if (prompt.changed) Text(stringResource(R.string.ssh_hosts_changed_help),
+                    color = MaterialTheme.colorScheme.error)
+                prompt.previousFingerprint?.let { prior ->
+                    Text(stringResource(R.string.ssh_hosts_previous, prior), fontFamily = FontFamily.Monospace)
+                }
+                Text(stringResource(R.string.ssh_hosts_presented, prompt.presentedFingerprint), fontFamily = FontFamily.Monospace)
+            }
+        },
+        confirmButton = {
+            Button(onClick = onTrust, enabled = !busy, modifier = Modifier.testTag("ssh_fingerprint_confirm")) {
+                Text(stringResource(if (prompt.changed) R.string.ssh_hosts_replace else R.string.ssh_hosts_verify_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, enabled = !busy) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -677,6 +653,7 @@ private fun HostEditor(source: SshProfileWire?, onDismiss: () -> Unit, onSave: (
 @Composable
 private fun CredentialEditor(
     target: SshProfileWire,
+    connecting: Boolean,
     onDismiss: () -> Unit,
     onTest: (SshAuth) -> Unit,
     onSave: (SshAuth) -> Unit,
@@ -796,11 +773,17 @@ private fun CredentialEditor(
                             modifier = Modifier.testTag("ssh_password_entry"),
                         )
                     }
-                    TextButton(onClick = { submit(onTest) }, enabled = canSubmit) { Text(stringResource(R.string.ssh_hosts_test_once)) }
-                    TextButton(onClick = { clearDraft(); confirmForget = true }, enabled = !loading && !picking) { Text(stringResource(R.string.ssh_hosts_forget)) }
+                    if (!connecting) {
+                        TextButton(onClick = { submit(onTest) }, enabled = canSubmit) { Text(stringResource(R.string.ssh_hosts_test_once)) }
+                        TextButton(onClick = { clearDraft(); confirmForget = true }, enabled = !loading && !picking) { Text(stringResource(R.string.ssh_hosts_forget)) }
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { submit(onSave) }, enabled = canSubmit) { Text(stringResource(R.string.ssh_hosts_save_password)) } },
+            confirmButton = {
+                TextButton(onClick = { submit(onSave) }, enabled = canSubmit) {
+                    Text(stringResource(if (connecting) R.string.ssh_hosts_save_continue else R.string.ssh_hosts_save_password))
+                }
+            },
             dismissButton = { TextButton(onClick = ::dismiss) { Text(stringResource(R.string.ssh_hosts_cancel)) } },
         )
     }

@@ -253,10 +253,9 @@ namespace _1RM.Service
                 try
                 {
                     var endpoint = SshEndpoint.Parse(sftpProfile.Address, sftpProfile.GetPort());
-                    var owner = await Application.Current.Dispatcher.InvokeAsync(() => Application.Current.MainWindow);
                     using var review = new CancellationTokenSource(TimeSpan.FromMinutes(3));
                     await new SshTrustCoordinator(new SshLocalHostPins()).ResolvePinAsync(endpoint,
-                        (challenge, token) => SshFingerprintDialog.AskAsync(owner, challenge, token), review.Token);
+                        SshFingerprintDialog.AskMainWindowAsync, review.Token);
                 }
                 catch (OperationCanceledException) { return ""; }
                 catch (Exception)
