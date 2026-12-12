@@ -1058,8 +1058,15 @@ abstract class ClipboardTransferScenario(private val peer: ClipboardFixturePeer)
     }
     private fun transferState() = request("GET", "/transfer")
     private fun action(action: String) = request("POST", "/transfer/$action")
-    private fun request(method: String, path: String): JSONObject = Socket().use { socket ->
-        socket.connect(InetSocketAddress("10.0.2.2", if (path == "/state") peer.statePort else peer.transferPort), 2000); socket.soTimeout = 2000
+    private fun request(method: String, path: String): JSONObject {
+        if (path == "/state") {
+            require(method == "GET")
+            return readDesktopState(peer.statePort, measurements)
+        }
+        return transferRequest(method, path)
+    }
+    private fun transferRequest(method: String, path: String): JSONObject = Socket().use { socket ->
+        socket.connect(InetSocketAddress("10.0.2.2", peer.transferPort), 2000); socket.soTimeout = 2000
         socket.getOutputStream().write("$method $path HTTP/1.0\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n".toByteArray())
         val response = socket.getInputStream().bufferedReader().readText()
         assertTrue(response.startsWith("HTTP/1.0 200") || response.startsWith("HTTP/1.0 202"))

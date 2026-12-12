@@ -333,8 +333,9 @@ class RdpFixtureInstrumentedTest {
             val beforeRotateFrame = RdpConnector.nativeGetFrameId()
             val beforeRotateGeneration = RdpConnector.nativeGetTelemetry()[11]
             assertTrue("connected native generation must be present", beforeRotateGeneration > 0)
-            val beforeRotateSessionId = fixtureState().getString("session_id")
-            val beforeRotateDesktopPid = fixtureState().getInt("desktop_pid")
+            val beforeRotateState = fixtureState()
+            val beforeRotateSessionId = beforeRotateState.getString("session_id")
+            val beforeRotateDesktopPid = beforeRotateState.getInt("desktop_pid")
             tapAccessibleControl("进入全屏")
             rotateThroughSessionMenu(landscape = true, fullscreen = true, requireIme = false)
             val fullscreenRotationFrame = RdpConnector.nativeGetFrameId()
@@ -349,8 +350,7 @@ class RdpFixtureInstrumentedTest {
             assertTrue("rotation produces new remote frame", RdpConnector.nativeGetFrameId() > beforeRotateFrame)
             assertEquals("rotation must keep the same native RDP connection", beforeRotateGeneration, RdpConnector.nativeGetTelemetry()[11])
             measurements.put("rotation_preserved_native_generation", beforeRotateGeneration)
-            assertEquals("rotation must preserve the X desktop session", beforeRotateSessionId, fixtureState().getString("session_id"))
-            assertEquals("rotation must preserve the X desktop process", beforeRotateDesktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(beforeRotateSessionId, beforeRotateDesktopPid)
             measurements.put("rotation_preserved_desktop_session_id", beforeRotateSessionId)
             assertColor(232, 40, Color.BLUE)
             screenshot("04-landscape-live-resize")
@@ -381,8 +381,7 @@ class RdpFixtureInstrumentedTest {
                     RdpConnector.nativeGetFrameId() > compactFrame && fixtureSize(RdpConnector.getWidth(), RdpConnector.getHeight())
             }
             assertEquals(beforeRotateGeneration, RdpConnector.nativeGetTelemetry()[11])
-            assertEquals(beforeRotateSessionId, fixtureState().getString("session_id"))
-            assertEquals(beforeRotateDesktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(beforeRotateSessionId, beforeRotateDesktopPid)
             assertColor(40, 40, Color.RED)
             measurements.put("landscape_expanded_viewport", desktopBounds())
             screenshot("04b-landscape-expanded-controls")
@@ -393,8 +392,7 @@ class RdpFixtureInstrumentedTest {
                     RdpConnector.nativeGetFrameId() > expandedFrame
             }
             assertEquals(beforeRotateGeneration, RdpConnector.nativeGetTelemetry()[11])
-            assertEquals(beforeRotateSessionId, fixtureState().getString("session_id"))
-            assertEquals(beforeRotateDesktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(beforeRotateSessionId, beforeRotateDesktopPid)
             assertColor(compactWidth - 80, compactHeight - 80, Color.rgb(17, 34, 51))
             measurements.put("landscape_controls_preserved_session", true)
             screenshot("04c-landscape-compact-restored")
@@ -404,8 +402,7 @@ class RdpFixtureInstrumentedTest {
             }
             assertFullscreenDefault("landscape_fullscreen")
             assertEquals(beforeRotateGeneration, RdpConnector.nativeGetTelemetry()[11])
-            assertEquals(beforeRotateSessionId, fixtureState().getString("session_id"))
-            assertEquals(beforeRotateDesktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(beforeRotateSessionId, beforeRotateDesktopPid)
             val fullscreenWidth = RdpConnector.getWidth()
             val fullscreenHeight = RdpConnector.getHeight()
             // The bottom-right now intentionally contains the floating handle.
@@ -430,8 +427,7 @@ class RdpFixtureInstrumentedTest {
                 actualSize(compactWidth, compactHeight) && fixtureSize(compactWidth, compactHeight)
             }
             assertEquals(beforeRotateGeneration, RdpConnector.nativeGetTelemetry()[11])
-            assertEquals(beforeRotateSessionId, fixtureState().getString("session_id"))
-            assertEquals(beforeRotateDesktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(beforeRotateSessionId, beforeRotateDesktopPid)
             measurements.put("fullscreen_toolbar_roundtrip_preserved_session", true)
             tapAndObserve()
             measurements.put("native_telemetry_normal", RdpConnector.nativeGetTelemetry().joinToString(","))
@@ -1193,9 +1189,9 @@ class RdpFixtureInstrumentedTest {
             boundedScroll.to(compose.onNodeWithText("Esc")).assertIsDisplayed()
             tapObservedAppPopupItem("Esc")
             waitFor("IME tools shortcut reaches server and popup restores desktop focus") {
-                imeVisible() && fixtureState().getJSONArray("keys").toString() != escapeBefore &&
-                    fixtureState().getJSONArray("keys").toString().contains("Escape") &&
-                    desktopHasWindowFocus()
+                imeVisible() && fixtureState().getJSONArray("keys").toString().let { keys ->
+                    keys != escapeBefore && keys.contains("Escape")
+                } && desktopHasWindowFocus()
             }
             assertEquals("Overlay/tools touches must not leak pointer clicks to the desktop", clicksBeforeTools, fixtureState().getInt("clicks"))
             tapAndObserve(remoteX = 400f, remoteY = 40f)
@@ -1203,8 +1199,7 @@ class RdpFixtureInstrumentedTest {
             exerciseActualSoftwareKeyboard()
             assertTrue(actualSize(width, height) && fixtureSize(width, height))
             assertEquals(generation, RdpConnector.nativeGetTelemetry()[11])
-            assertEquals(sessionId, fixtureState().getString("session_id"))
-            assertEquals(desktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(sessionId, desktopPid)
             rotateThroughSessionMenu(landscape = false, fullscreen = true, requireIme = true)
             rotateThroughSessionMenu(landscape = true, fullscreen = true, requireIme = true)
             // The real software keyboard still routes input after the roundtrip;
@@ -1224,8 +1219,7 @@ class RdpFixtureInstrumentedTest {
             assertTrue(actualSize(width, height))
             assertTrue(fixtureSize(width, height))
             assertEquals(generation, RdpConnector.nativeGetTelemetry()[11])
-            assertEquals(sessionId, fixtureState().getString("session_id"))
-            assertEquals(desktopPid, fixtureState().getInt("desktop_pid"))
+            assertDesktopIdentity(sessionId, desktopPid)
             // Fullscreen keeps the intentional bottom-right menu handle after IME
             // dismissal. Sample real restored background, not that local overlay.
             measurements.put("ime_restored_background_exact_rgb", assertFullscreenBackgroundOutsideHandle(width / 2, height - 80))
@@ -1782,12 +1776,11 @@ class RdpFixtureInstrumentedTest {
     private fun actualSize(w: Int, h: Int) = RdpConnector.getWidth() == w && RdpConnector.getHeight() == h
     private fun fixtureSize(w: Int, h: Int) = fixtureState().let { it.getInt("width") == w && it.getInt("height") == h }
     private fun fixtureReady(): Boolean = try { fixtureState().optBoolean("ready") } catch (_: Exception) { false }
-    private fun fixtureState(): JSONObject {
-        val body = FixtureDesktopState.read {
-            val key = "desktop_state_rereads"
-            measurements.put(key, measurements.optInt(key) + 1)
-        }
-        return JSONObject(body)
+    private fun fixtureState(): JSONObject = readDesktopState(8765, measurements)
+    private fun assertDesktopIdentity(sessionId: String, desktopPid: Int) {
+        val snapshot = fixtureState()
+        assertEquals("Preserve the X desktop session", sessionId, snapshot.getString("session_id"))
+        assertEquals("Preserve the X desktop process", desktopPid, snapshot.getInt("desktop_pid"))
     }
     private fun colorAt(x: Int, y: Int): Int? {
         val point = remoteScreenPoint(x.toFloat(), y.toFloat()) ?: return null

@@ -287,7 +287,7 @@ class XrdpSharedDriveInstrumentedTest {
     }
     private fun openMenu(id: Int) {
         waitFor("focused live desktop") { var ready=false; compose.runOnUiThread { ready=desktopOrNull()?.hasWindowFocus() == true }; ready }
-        if(id==R.string.space_title) { compose.runOnUiThread { browserView=desktopOrNull() }; browserServer=request(8765,"/state") }
+        if(id==R.string.space_title) { compose.runOnUiThread { browserView=desktopOrNull() }; browserServer=desktopState() }
         compose.onNodeWithContentDescription(label(R.string.session_menu)).assertIsDisplayed().performTouchInput { click() }
         waitFor("unique enabled menu item") { val n=compose.onAllNodesWithText(label(id)).fetchSemanticsNodes(); n.size==1 && isEnabled().matches(n.single()) }
         boundedScroll.to(compose.onNodeWithText(label(id))).assertIsDisplayed().assertIsEnabled().performClick()
@@ -310,7 +310,7 @@ class XrdpSharedDriveInstrumentedTest {
         waitFor("same desktop after browser") { var ready=false; compose.runOnUiThread { ready=desktopOrNull()?.hasWindowFocus()==true }; ready }
         assertEquals(generation, RdpConnector.sessionGeneration()); assertTrue(RdpConnector.isConnected())
         compose.runOnUiThread { assertTrue("Browser keeps the same live desktop View",browserView === desktopOrNull()) }
-        val before=requireNotNull(browserServer); val after=request(8765,"/state")
+        val before=requireNotNull(browserServer); val after=desktopState()
         assertEquals(before.getString("session_id"),after.getString("session_id"));assertEquals(before.getInt("desktop_pid"),after.getInt("desktop_pid"))
         val observations=measurements.optJSONArray("browser_identity") ?: JSONArray().also { measurements.put("browser_identity",it) }
         observations.put(JSONObject().put("generation",generation).put("same_view",true).put("before",before).put("after",after))
@@ -334,8 +334,9 @@ class XrdpSharedDriveInstrumentedTest {
         assertTrue(nativeStates.length()<128); nativeStates.put(value); return value
     }
     private fun diagNumber(key: String): Long = requireNotNull(Regex("(?:^|\\n)${Regex.escape(key)}=([0-9]+)(?:\\n|$)").find(RdpConnector.getDiag())).groupValues[1].toLong()
+    private fun desktopState() = readDesktopState(8765, measurements, connectMs = 1_500, maxBytes = 131_072)
     private fun request(port: Int, path: String, method: String="GET"): JSONObject = Socket().use { socket ->
-        require(port in setOf(8765,8770,8771)); require(path.matches(Regex("/(state|drive(?:/[a-z-]+)?|relay(?:/[a-z-]+)?)")))
+        require(port in setOf(8770,8771)); require(path.matches(Regex("/(drive(?:/[a-z-]+)?|relay(?:/[a-z-]+)?)")))
         socket.connect(InetSocketAddress("10.0.2.2",port),1500); socket.soTimeout=2000
         socket.getOutputStream().write("$method $path HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
         val raw=socket.getInputStream().bufferedReader().use { reader -> val value=StringBuilder(); val b=CharArray(4096); while(true){ val n=reader.read(b); if(n<0)break; require(value.length+n<=131072);value.append(b,0,n) };value.toString() }
@@ -421,14 +422,14 @@ class XrdpSharedDriveInstrumentedTest {
     }
     private fun assertResumedInput(generation: Long) {
         waitFor("focused actual desktop after transport resumes") { var ready=false;compose.runOnUiThread { ready=desktopOrNull()?.hasWindowFocus()==true };ready && colorAt(40,40)==0xff0000 }
-        val before=request(8765,"/state"); val attempt=JSONObject().put("before",before)
+        val before=desktopState(); val attempt=JSONObject().put("before",before)
         val taps=measurements.optJSONArray("touch_attempts") ?: JSONArray().also { measurements.put("touch_attempts",it) };taps.put(attempt)
         lateinit var view: RdpDesktopView; var sx=0f;var sy=0f
         compose.runOnUiThread { view=requireNotNull(desktopOrNull());val p=view.viewportSnapshot().toScreen(400f,300f);val o=IntArray(2);view.getLocationOnScreen(o);sx=o[0]+p.x;sy=o[1]+p.y }
         val up=injectObservedDesktopTap(instrumentation,view,sx,sy,400f,300f,attempt) { assertTrue(view===desktopOrNull()); assertEquals(generation,RdpConnector.sessionGeneration()) }
         val deadline=up+10_000;val samples=JSONArray();attempt.put("response_samples",samples).put("response_deadline_elapsed_ms",deadline)
         while(SystemClock.elapsedRealtime()<deadline) {
-            pump();val s=request(8765,"/state");val rgb=colorAt(40,140);val expected=if((before.getInt("clicks")+1)%2==1)0x44dd88 else 0xdd4488
+            pump();val s=desktopState();val rgb=colorAt(40,140);val expected=if((before.getInt("clicks")+1)%2==1)0x44dd88 else 0xdd4488
             val sample=JSONObject().put("server",s).put("rgb",rgb).put("expected",expected).put("elapsed_ms",SystemClock.elapsedRealtime());if(samples.length()<64)samples.put(sample)
             val position=s.optJSONArray("last_release")
             val good=s.getInt("clicks")==before.getInt("clicks")+1 && s.getInt("right_clicks")==before.getInt("right_clicks") &&

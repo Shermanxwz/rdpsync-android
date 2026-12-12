@@ -36,8 +36,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.runner.RunWith
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
 import kotlin.math.abs
 
 /** Native GNOME/Mutter/PipeWire fixture. Never xrdp, GDM, or a user's desktop. */
@@ -123,10 +121,11 @@ class GnomeFixtureInstrumentedTest {
             assertColor(136, 40, Color.GREEN)
             assertColor(232, 40, Color.BLUE)
             screenshot("01-native-gnome-frame")
-            measurements.put("initial", state()).put("initial_diagnostics", RdpConnector.getDiag())
+            val initialState = state()
+            measurements.put("initial", initialState).put("initial_diagnostics", RdpConnector.getDiag())
             val generation = RdpConnector.nativeGetTelemetry()[11]
-            val sessionId = state().getString("session_id")
-            val desktopPid = state().getInt("desktop_pid")
+            val sessionId = initialState.getString("session_id")
+            val desktopPid = initialState.getInt("desktop_pid")
             tapAndObserve(400f, 300f)
             val textBefore = state().getString("text")
             compose.runOnUiThread {
@@ -231,16 +230,13 @@ class GnomeFixtureInstrumentedTest {
     private fun assertSession(generation: Long, id: String, pid: Int) {
         assertTrue(RdpConnector.isConnected())
         assertEquals(generation, RdpConnector.nativeGetTelemetry()[11])
-        assertEquals(id, state().getString("session_id"))
-        assertEquals(pid, state().getInt("desktop_pid"))
+        val snapshot = state()
+        assertEquals(id, snapshot.getString("session_id"))
+        assertEquals(pid, snapshot.getInt("desktop_pid"))
     }
     private fun actualSize(w: Int, h: Int) = RdpConnector.getWidth() == w && RdpConnector.getHeight() == h
     private fun serverSize(w: Int, h: Int): Boolean = state().let { it.getBoolean("ready") && it.getInt("width") == w && it.getInt("height") == h && it.getInt("monitor_width") == w && it.getInt("monitor_height") == h }
-    private fun state(): JSONObject = Socket().use { s ->
-        s.connect(InetSocketAddress("10.0.2.2", 8768), 2000); s.soTimeout = 2000
-        s.getOutputStream().write("GET /state HTTP/1.0\r\nHost: localhost\r\n\r\n".toByteArray())
-        JSONObject(s.getInputStream().bufferedReader().readText().substringAfter("\r\n\r\n"))
-    }
+    private fun state(): JSONObject = readDesktopState(8768, measurements)
     private fun desktopOrNull(): RdpDesktopView? {
         fun find(v: View): RdpDesktopView? {
             if (v is RdpDesktopView) return v

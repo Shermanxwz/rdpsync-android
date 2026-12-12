@@ -156,6 +156,20 @@ class ClipboardFocusContract(unittest.TestCase):
         self.run_java('FixtureDesktopState.java', name, (ROOT / 'scripts/fixtures' / name).read_text(),
                       'com.rdp.sync.FixtureDesktopStateTest')
 
+    def test_xrdp_and_gnome_share_the_read_only_desktop_probe(self):
+        root = ROOT / 'app/src/androidTest/java/com/rdp/sync'
+        for client in ('RdpFixtureInstrumentedTest', 'GnomeFixtureInstrumentedTest',
+                       'XrdpSharedDriveInstrumentedTest', 'ClipboardTransferScenario',
+                       'transfer/NativeClipboardDiagnosticScenario'):
+            with self.subTest(client=client):
+                source = (root / (client + '.kt')).read_text()
+                self.assertIn('readDesktopState(', source)
+                self.assertNotIn('GET /state HTTP/', source)
+        self.assertIn('require(port == 8765 || port == 8768)', (root / 'DesktopStateProbe.kt').read_text())
+        reader = (root / 'FixtureDesktopState.java').read_text()
+        self.assertIn('GET /state HTTP/1.0', reader)
+        self.assertNotIn('POST ', reader)
+
     def test_actual_java_readiness_predicate_rejects_invalid_presentations(self):
         harness = r'''import java.util.*;
 import com.rdp.sync.FixturePeerSurfaceReadiness;

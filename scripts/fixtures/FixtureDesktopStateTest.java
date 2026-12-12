@@ -47,7 +47,7 @@ public final class FixtureDesktopStateTest {
             int[] rereads = {0};
             try {
                 String result = FixtureDesktopState.read((InetSocketAddress) server.getLocalSocketAddress(),
-                        500, () -> rereads[0]++);
+                        500, 500, 65536, () -> rereads[0]++);
                 if (!success || !BODY.equals(result)) throw new AssertionError("Invalid desktop state accepted");
             } catch (IOException error) {
                 if (success || (error instanceof SocketTimeoutException) != (replies.length == 2)) throw error;
@@ -66,7 +66,8 @@ public final class FixtureDesktopStateTest {
         check(false, OK + "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}");
         check(false, OK + "Transfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n{}");
         check(false, OK + "Content-Length: 999999\r\n\r\n{}");
+        check(false, OK + "Content-Length: 65536\r\n\r\n{}");
         check(false, OK + "Content-Length: 10\r\n\r\n{}");
-        System.out.println("Desktop state loopback: 9 checks passed");
+        System.out.println("Desktop state loopback: 10 checks passed");
     }
 }

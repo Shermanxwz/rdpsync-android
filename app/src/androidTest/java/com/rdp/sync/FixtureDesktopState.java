@@ -16,21 +16,18 @@ final class FixtureDesktopState {
 
     private FixtureDesktopState() {}
 
-    static String read(Runnable onReread) throws IOException {
-        return read(new InetSocketAddress("10.0.2.2", 8765), 2000, onReread);
-    }
-
-    static String read(InetSocketAddress peer, int timeoutMs, Runnable onReread) throws IOException {
+    static String read(InetSocketAddress peer, int connectMs, int readMs, int maxBytes,
+                       Runnable onReread) throws IOException {
         // Share the original connect + read budget. Only a timed-out read of
         // this idempotent GET permits one new socket. Never replay input.
-        long budget = TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        long deadline = System.nanoTime() + 2 * budget;
+        long budget = TimeUnit.MILLISECONDS.toNanos(readMs);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(connectMs) + budget;
         for (int attempt = 0; ; attempt++) {
             try (Socket socket = new Socket()) {
-                socket.connect(peer, Math.min(timeoutMs, remaining(deadline)));
+                socket.connect(peer, Math.min(connectMs, remaining(deadline)));
                 socket.getOutputStream().write(GET);
                 try {
-                    return response(socket, Math.min(deadline, System.nanoTime() + budget));
+                    return response(socket, Math.min(deadline, System.nanoTime() + budget), maxBytes);
                 } catch (SocketTimeoutException timeout) {
                     if (attempt != 0 || System.nanoTime() >= deadline) throw timeout;
                 }
@@ -52,8 +49,8 @@ final class FixtureDesktopState {
         return offset + count;
     }
 
-    private static String response(Socket socket, long deadline) throws IOException {
-        // rdp_desktop.py sets Content-Length in bytes. Do not wait for EOF
+    private static String response(Socket socket, long deadline, int maxBytes) throws IOException {
+        // Both desktop fixtures set Content-Length in bytes. Do not wait for EOF
         // after a complete body or count a multibyte character as one byte.
         byte[] header = new byte[4096];
         int used = 0;
@@ -76,7 +73,8 @@ final class FixtureDesktopState {
                 length = Integer.parseInt(value);
             }
             int received = used - (split + 4);
-            if (length <= 0 || length > 256 * 1024 || received > length) throw new IOException("Invalid desktop state size");
+            if (length <= 0 || split + 4 + length > maxBytes || received > length)
+                throw new IOException("Invalid desktop state size");
             byte[] body = new byte[length];
             System.arraycopy(header, split + 4, body, 0, received);
             while (received < length) received = receive(socket, deadline, body, received);

@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rdp.sync.ClipboardFixturePeer
+import com.rdp.sync.readDesktopState
 import com.rdp.sync.network.RdpConnector
 import com.rdp.sync.network.SharedDriveMode
 import com.rdp.sync.network.SharedDriveState
@@ -290,7 +291,7 @@ abstract class NativeClipboardDiagnosticScenario(private val peer: ClipboardFixt
         while (initial == null) {
             attempts++
             try {
-                val observed = request("GET", "/state")
+                val observed = desktopState()
                 check(SystemClock.elapsedRealtime() <= deadline) { "Fixed peer observer readiness deadline exceeded" }
                 val ready = observed.getBoolean("ready")
                 val width = observed.getInt("width")
@@ -318,7 +319,7 @@ abstract class NativeClipboardDiagnosticScenario(private val peer: ClipboardFixt
         assertEquals(0, RdpConnector.sendMouseButton(400, 300, 1, true))
         assertEquals(0, RdpConnector.sendMouseButton(400, 300, 1, false))
         await("native pointer focuses only fixed synthetic fixture surface") {
-            val state = request("GET", "/state")
+            val state = desktopState()
             val position = state.optJSONArray("last_release")
             state.getInt("clicks") == before + 1 && position != null &&
                 kotlin.math.abs(position.getDouble(0) - 400) <= 1 && kotlin.math.abs(position.getDouble(1) - 300) <= 1
@@ -355,8 +356,9 @@ abstract class NativeClipboardDiagnosticScenario(private val peer: ClipboardFixt
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     private fun ownedFileCount(root: java.nio.file.Path) = Files.newDirectoryStream(root).use { it.count() }
     private fun action(action: String) = request("POST", "/transfer/$action")
+    private fun desktopState() = readDesktopState(peer.statePort, measurements, readMs = 5_000, maxBytes = 65_536)
     private fun request(method: String, path: String): JSONObject = Socket().use { socket ->
-        socket.connect(InetSocketAddress("10.0.2.2", if (path == "/state") peer.statePort else peer.transferPort), 2_000)
+        socket.connect(InetSocketAddress("10.0.2.2", peer.transferPort), 2_000)
         socket.soTimeout = 5_000
         socket.getOutputStream().write("$method $path HTTP/1.0\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n".toByteArray())
         val bytes = ByteArrayOutputStream()
