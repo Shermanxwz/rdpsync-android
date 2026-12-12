@@ -132,7 +132,7 @@ class ClipboardFocusContract(unittest.TestCase):
             self.assertIn('"' + field + '"', self.source)
 
 
-    def test_actual_java_readiness_predicate_rejects_invalid_presentations(self):
+    def run_java(self, source, harness_name, harness, main):
         import os
         import shutil
         import subprocess
@@ -143,7 +143,20 @@ class ClipboardFocusContract(unittest.TestCase):
             result = str(path) if path and path.is_file() else shutil.which(name)
             self.assertTrue(result, name + ' is required; this check must not skip')
             return result
-        source = ROOT / 'app/src/androidTest/java/com/rdp/sync/FixturePeerSurfaceReadiness.java'
+        source = ROOT / 'app/src/androidTest/java/com/rdp/sync' / source
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / harness_name).write_text(harness)
+            subprocess.run([tool('javac'), '--release', '17', '-d', str(path), str(source),
+                            str(path / harness_name)], check=True, timeout=30)
+            subprocess.run([tool('java'), '-cp', str(path), main], check=True, timeout=30)
+
+    def test_desktop_state_response_framing_and_bounded_timeout(self):
+        name = 'FixtureDesktopStateTest.java'
+        self.run_java('FixtureDesktopState.java', name, (ROOT / 'scripts/fixtures' / name).read_text(),
+                      'com.rdp.sync.FixtureDesktopStateTest')
+
+    def test_actual_java_readiness_predicate_rejects_invalid_presentations(self):
         harness = r'''import java.util.*;
 import com.rdp.sync.FixturePeerSurfaceReadiness;
 public class PeerReadinessHostTest {
@@ -184,14 +197,21 @@ public class PeerReadinessHostTest {
     check(ready(good(),prior,7,7,30001,1024,768),false,"past deadline");
     check(ready(good(),prior,7,7,1,720,1024),false,"stale local viewport");
     check(ready(good(),null,7,7,1,1024,768),false,"missing prior peer");
+    var stable = new FixturePeerSurfaceReadiness.StableTarget();
+    var first = List.of("session", 4, 400, 300);
+    check(stable.observe(100,first)==0,true,"first painted frame");
+    check(stable.observe(755,first)<1000,true,"still settling after 655ms");
+    check(stable.observe(1100,List.of("session",4,400,300))==1000,true,"stable target");
+    check(stable.observe(1200,null)==0,true,"focus or pixel loss");
+    check(stable.observe(1500,first)==0,true,"new observation period");
+    check(stable.observe(2500,List.of("session",5,400,300))==0,true,"new presentation");
+    check(stable.observe(3500,List.of("session",5,401,300))==0,true,"moved target");
+    check(stable.observe(3499,List.of("session",5,401,300))==0,true,"clock regression");
     System.out.println("Actual Java readiness predicate: "+count+" checks passed");
   }
 }'''
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            (path / 'PeerReadinessHostTest.java').write_text(harness)
-            subprocess.run([tool('javac'), '-d', str(path), str(source), str(path / 'PeerReadinessHostTest.java')], check=True, timeout=30)
-            subprocess.run([tool('java'), '-cp', str(path), 'PeerReadinessHostTest'], check=True, timeout=30)
+        self.run_java('FixturePeerSurfaceReadiness.java', 'PeerReadinessHostTest.java', harness,
+                      'PeerReadinessHostTest')
 
 
 if __name__ == '__main__':

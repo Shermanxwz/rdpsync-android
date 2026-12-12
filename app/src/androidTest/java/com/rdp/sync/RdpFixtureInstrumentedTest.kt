@@ -1782,12 +1782,12 @@ class RdpFixtureInstrumentedTest {
     private fun actualSize(w: Int, h: Int) = RdpConnector.getWidth() == w && RdpConnector.getHeight() == h
     private fun fixtureSize(w: Int, h: Int) = fixtureState().let { it.getInt("width") == w && it.getInt("height") == h }
     private fun fixtureReady(): Boolean = try { fixtureState().optBoolean("ready") } catch (_: Exception) { false }
-    private fun fixtureState(): JSONObject = Socket().use { socket ->
-        socket.connect(InetSocketAddress("10.0.2.2", 8765), 2000)
-        socket.soTimeout = 2000
-        socket.getOutputStream().write("GET /state HTTP/1.0\r\nHost: localhost\r\n\r\n".toByteArray())
-        val response = socket.getInputStream().bufferedReader().readText()
-        JSONObject(response.substringAfter("\r\n\r\n"))
+    private fun fixtureState(): JSONObject {
+        val body = FixtureDesktopState.read {
+            val key = "desktop_state_rereads"
+            measurements.put(key, measurements.optInt(key) + 1)
+        }
+        return JSONObject(body)
     }
     private fun colorAt(x: Int, y: Int): Int? {
         val point = remoteScreenPoint(x.toFloat(), y.toFloat()) ?: return null

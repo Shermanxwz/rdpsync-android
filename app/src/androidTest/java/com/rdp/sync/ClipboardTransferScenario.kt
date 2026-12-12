@@ -684,6 +684,7 @@ abstract class ClipboardTransferScenario(private val peer: ClipboardFixturePeer)
         if (peer == ClipboardFixturePeer.GNOME) require(mode in setOf("headless-extend", "screen-share-mirror"))
         receipt.put("peer_mode", mode)
         val prior = peerBeforeConnection
+        val stableTarget = FixturePeerSurfaceReadiness.StableTarget()
         fun peerReady(state: JSONObject, remoteWidth: Int, remoteHeight: Int): Boolean = FixturePeerSurfaceReadiness.ready(
             state.keys().asSequence().associateWith { state.get(it) },
             prior?.let { value -> value.keys().asSequence().associateWith { value.get(it) } },
@@ -768,7 +769,18 @@ abstract class ClipboardTransferScenario(private val peer: ClipboardFixturePeer)
                 if (ready) beforeState = current
             }
             val now = SystemClock.elapsedRealtime()
-            ready = ready && now < deadline
+            // Window transitions can delay synchronous DOWN past the 500 ms
+            // long-press threshold. Recheck the live pixels and target across
+            // one second inside the original deadline before the single tap.
+            val target = if (ready) listOf(
+                peerState.getString("session_id"), peerState.getInt("desktop_pid"),
+                peerState.optLong("presentation_generation", -1), peerState.getInt("clicks"),
+                sample.getInt("view_identity"), sample.getInt("view_width"), sample.getInt("view_height"),
+                sample.getInt("remote_width"), sample.getInt("remote_height"), sample.getDouble("scale"), x, y
+            ) else null
+            val stableMs = stableTarget.observe(now, target)
+            sample.put("target_stable_ms", stableMs)
+            ready = ready && stableMs >= 1_000 && now < deadline
             sample.put("completed_elapsed_ms", now).put("ready", ready)
             if (ready || now >= nextSample) {
                 if (samples.length() < 61) samples.put(sample)
@@ -782,6 +794,10 @@ abstract class ClipboardTransferScenario(private val peer: ClipboardFixturePeer)
         receipt.put("before_clicks", before).put("tap_started_elapsed_ms", SystemClock.elapsedRealtime())
         physicalTap(x, y, 40, injections)
         receipt.put("tap_completed_elapsed_ms", SystemClock.elapsedRealtime())
+        val duration = injections.getJSONObject(1).getLong("event_time_ms") -
+            injections.getJSONObject(0).getLong("event_time_ms")
+        receipt.put("tap_duration_ms", duration)
+        assertTrue("Clipboard focus needs one short tap, observed ${duration}ms", duration in 0L until 500L)
         waitFor("real ${peer.name} input establishes focused clipboard owner") {
             val s = request("GET", "/state"); val position = s.optJSONArray("last_release")
             receipt.put("latest_after_peer", peerPresentation(s))
@@ -1014,7 +1030,13 @@ abstract class ClipboardTransferScenario(private val peer: ClipboardFixturePeer)
                 throw failure
             } finally { event.recycle() }
         }
-        try { inject(MotionEvent.ACTION_DOWN); SystemClock.sleep(holdMs) } finally { inject(MotionEvent.ACTION_UP) }
+        try {
+            inject(MotionEvent.ACTION_DOWN)
+            // Include dispatch in a short tap. Preserve the full picker long
+            // press after delivery. Both events use their actual uptime.
+            val remaining = if (holdMs == 40L) down + holdMs - SystemClock.uptimeMillis() else holdMs
+            if (remaining > 0) SystemClock.sleep(remaining)
+        } finally { inject(MotionEvent.ACTION_UP) }
     }
     private fun sendSystemBack(evidence: JSONObject) {
         val events = JSONArray(); evidence.put("events", events)

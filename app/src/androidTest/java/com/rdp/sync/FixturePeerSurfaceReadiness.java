@@ -1,11 +1,27 @@
 package com.rdp.sync;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /** Pure fixture prerequisite only; does not inject input, sleep, or change the peer. */
 public final class FixturePeerSurfaceReadiness {
     private FixturePeerSurfaceReadiness() {}
+
+    /** A first painted frame can still overlap window transitions that stall DOWN. */
+    public static final class StableTarget {
+        private List<?> target;
+        private long since;
+
+        public long observe(long now, List<?> current) {
+            if (current == null || !current.equals(target) || now < since) {
+                target = current;
+                since = now;
+            }
+            return now - since;
+        }
+    }
+
     private static long number(Map<String, ?> value, String key) {
         Object found = value.get(key);
         return found instanceof Number ? ((Number) found).longValue() : -1;
