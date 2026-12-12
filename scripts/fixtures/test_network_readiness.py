@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from emulator_boot_health import Gate, PersistentRouteFailure, network_route_state
-from test_emulator_boot_health import FakeAdb, HOME
+from test_emulator_boot_health import FakeAdb, HOME, processes
 
 ADDRESS = '3: wlan0    inet 10.0.2.16/24 brd 10.0.2.255 scope global wlan0\\       valid_lft forever preferred_lft forever\n'
 ROUTE = '10.0.2.2 dev wlan0 table wlan0 src 10.0.2.16 uid 2000\n    cache\n'
@@ -99,6 +99,24 @@ class NetworkTests(unittest.TestCase):
             with self.assertRaises(ValueError):network_route_state(addr,ROUTE,0,'')
     def test_final_home_snapshot_rechecks_after_route(self):
         f=NetworkFake();f.final_unhealthy=True;self.exercise(f,True)
+    def test_interrupted_final_process_dump_only_rereads_the_dump(self):
+        fake = NetworkFake()
+        original = fake.run
+        reads = []
+        def run(args, **kwargs):
+            if fake.route_attempts and 'RDPSYNC_BOOT_DUMP_processes_COMPLETE' in args[-1]:
+                reads.append(args)
+                if len(reads) == 1:
+                    prefix = processes().split('  Process LRU list ')[0].encode()
+                    return subprocess.CompletedProcess(args, 255, prefix, b'')
+            return original(args, **kwargs)
+        fake.run = run
+        report = self.exercise(fake)
+        self.assertTrue(report['fixture_route']['ready'])
+        self.assertEqual(1, fake.route_attempts)
+        self.assertEqual(2, len(reads))
+        self.assertEqual(1, report['observations'][-1]['process_rereads'])
+        self.assertEqual(1, sum(c[-2:] == ['logcat', '-c'] for c in fake.calls))
     def test_final_snapshot_cannot_overrun_original_deadline(self):
         f=NetworkFake();f.late=True;self.exercise(f,True)
     def test_new_device_during_wait_fails_closed(self):

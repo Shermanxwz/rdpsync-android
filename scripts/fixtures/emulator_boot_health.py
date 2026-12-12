@@ -24,6 +24,7 @@ import time
 SERIAL = 'emulator-5554'
 # Retain a finite startup tail; a full buffer can truncate while being copied by adb.
 BOOT_LOG_TAIL = '1000'
+MAX_PROCESS_REREADS = 2  # Shared across the entire gate, including logcat and route checks.
 HOME_PACKAGES = {'com.google.android.apps.nexuslauncher', 'com.android.launcher3', 'com.android.launcher'}
 # Readiness-only identities, never healthy launchers or recovery targets. The
 # first was observed on our fresh API35 Google image; AOSP15 Settings
@@ -144,6 +145,26 @@ def resolve_home(output):
     return value
 
 
+class BootCommandFailed(RuntimeError):
+    def __init__(self, name, result):
+        super().__init__(f'Boot command failed: {name} ({result.returncode})')
+        self.result = result
+
+
+def interrupted_process_dump(result):
+    # adbd can disconnect mid-stream, even mid-character. Only inspect this
+    # prefix to decide whether to read again. It is never a health observation.
+    if result.returncode != 255 or result.stderr:
+        return False
+    text = result.stdout.decode('utf-8', errors='replace').replace('\r', '')
+    header = 'ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  All known processes:\n'
+    if not text.startswith(header) or not PROCESS_HEADER.match(text, len(header)):
+        return False
+    return not ('RDPSYNC_BOOT_DUMP_' in text or DUMP_ERROR.search(text) or ACTIVE_ERROR.search(text)
+                or re.search(r'(?im)active instrumentation|permission denied|^adb: ', text)
+                or any(APP_PROCESS.match(match.group(2)) for match in PROCESS_HEADER.finditer(text)))
+
+
 def complete_dump(output, kind):
     marker = f'RDPSYNC_BOOT_DUMP_{kind}_COMPLETE=0'
     if output.rstrip().splitlines()[-1:] != [marker] or output.count(marker) != 1:
@@ -228,7 +249,8 @@ class Gate:
         self.env = os.environ if environ is None else environ
         self.deadline = self.now() + 120
         self.report = {'schema': 1, 'scope': 'disposable hosted pre-instrumentation startup only',
-                       'success': False, 'recovery_count': 0, 'commands': [], 'observations': []}
+                       'success': False, 'recovery_count': 0, 'commands': [], 'observations': [],
+                       'process_dump_interruptions': []}
         self.adb = ['adb', '-s', SERIAL]
         self.device_authorized = False
         if fixture_network not in (None, 'gnome'):
@@ -239,7 +261,7 @@ class Gate:
         remaining = self.deadline - self.now()
         if remaining <= 0:
             raise TimeoutError('Boot health deadline exhausted')
-        row = {'args': args, 'started_monotonic': self.now()}
+        row = {'args': args, 'evidence': name, 'started_monotonic': self.now()}
         self.report['commands'].append(row)
         try:
             result = self.run(args, capture_output=True, timeout=min(10, remaining))
@@ -247,7 +269,7 @@ class Gate:
             self.out.joinpath(name + '.stdout' + ('.png' if raw else '.txt')).write_bytes(result.stdout)
             self.out.joinpath(name + '.stderr.txt').write_bytes(result.stderr)
             if result.returncode not in allowed:
-                raise RuntimeError(f'Boot command failed: {name} ({result.returncode})')
+                raise BootCommandFailed(name, result)
             return result.stdout if raw else result.stdout.decode('utf-8', errors='strict').replace('\r', '')
         except subprocess.TimeoutExpired:
             row['timeout'] = True
@@ -263,15 +285,32 @@ class Gate:
         # argv-only executor). No resolved/user string is interpolated here.
         script = ('dumpsys -t 5 ' + ' '.join(args) + '; status=$?; '
                   + f'printf \'\\nRDPSYNC_BOOT_DUMP_{kind}_COMPLETE=%s\\n\' "$status"; exit "$status"')
-        return self.command([*self.adb, 'shell', script], name)
+        interruptions = self.report['process_dump_interruptions']
+        while True:
+            try:
+                return self.command([*self.adb, 'shell', script], name)
+            except BootCommandFailed as error:
+                if (kind != 'processes' or len(interruptions) >= MAX_PROCESS_REREADS
+                        or not interrupted_process_dump(error.result)):
+                    raise
+                # Preserve both streams before reusing the canonical snapshot name.
+                saved = f'{name}-interrupted-{len(interruptions) + 1:02d}'
+                for suffix in ('.stdout.txt', '.stderr.txt'):
+                    (self.out / (name + suffix)).rename(self.out / (saved + suffix))
+                self.report['commands'][-1]['evidence'] = saved
+                interruptions.append({'evidence': saved, 'stdout_bytes': len(error.result.stdout)})
+                self.sleep(min(1, max(0, self.deadline - self.now())))
+                self.recheck_owned_transport(saved + '-devices', require_online=True)
 
     def snapshot(self, home):
         index = len(self.report['observations'])
+        before = len(self.report['process_dump_interruptions'])
         processes = self.dump(['activity', '-a', 'processes'], f'{index:02d}-processes', 'processes')
         windows = self.dump(['window', 'windows'], f'{index:02d}-windows', 'windows')
         displays = self.dump(['window', 'displays'], f'{index:02d}-displays', 'displays')
         activities = self.dump(['activity', 'activities'], f'{index:02d}-activities', 'activities')
         row = observe(processes, windows, displays, activities, home)
+        row['process_rereads'] = len(self.report['process_dump_interruptions']) - before
         row['observed_monotonic'] = self.now()
         self.report['observations'].append(row)
         if row['launcher_recoverable']:
@@ -292,13 +331,16 @@ class Gate:
             except Exception as error:
                 self.report.setdefault('diagnostic_errors', []).append(str(error))
 
-    def recheck_owned_transport(self, name):
+    def recheck_owned_transport(self, name, *, require_online=False):
         # Never reconnect/restart adb or any device. Observe only the same sole
         # action-owned serial; an extra/unauthorized device remains fatal.
         output = self.command(['adb', 'devices'], name)
         listed = [line.split() for line in output.splitlines()[1:] if line.strip()]
-        if listed not in ([[SERIAL, 'device']], [[SERIAL, 'offline']]):
+        if (not output.startswith('List of devices attached\n')
+                or listed not in ([[SERIAL, 'device']], [[SERIAL, 'offline']])):
             raise ValueError('Transport changed away from the sole owned emulator')
+        if require_online and listed != [[SERIAL, 'device']]:
+            raise ValueError('Owned emulator must be online before rereading a process dump')
 
     def await_boot_completed(self):
         for attempt in range(1, 6):
@@ -471,7 +513,7 @@ class Gate:
             pids = (row['launcher_pid'], row['systemui_pid'])
             healthy = row['healthy'] and (original_pid is None or row['launcher_pid'] != original_pid)
             if healthy:
-                if stable_pids != pids:
+                if stable_pids != pids or row['process_rereads']:
                     stable_since, stable_count, stable_pids = self.now(), 0, pids
                 stable_count += 1
                 if stable_count >= 3 and self.now() - stable_since >= 5:

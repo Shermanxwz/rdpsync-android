@@ -297,6 +297,117 @@ class HomeReadinessTests(unittest.TestCase):
 
 
 
+class ProcessReadTests(unittest.TestCase):
+    exercise = PolicyTests.exercise
+    partial = processes().split('  Process LRU list ')[0].encode() + b'incomplete \xe2'
+
+    def interrupt(self, fake, attempts=(1,), stdout=partial, stderr=b'', rc=255, kind='processes'):
+        original = fake.run
+        fake.reads = 0
+
+        def run(args, **kwargs):
+            if f'RDPSYNC_BOOT_DUMP_{kind}_COMPLETE' in args[-1]:
+                fake.reads += 1
+                if fake.reads in attempts:
+                    fake.calls.append(args)
+                    if rc is None:
+                        raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+                    return subprocess.CompletedProcess(args, rc, stdout, stderr)
+            return original(args, **kwargs)
+
+        fake.run = run
+        return fake
+
+    def test_truncated_process_stream_archived_and_stability_starts_over(self):
+        fake = self.interrupt(FakeAdb(), (4, 5))
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / 'health'
+            gate = Gate(out, fake.run, lambda: fake.clock, fake.sleep,
+                        {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted'})
+            gate.execute()
+            report = json.loads((out / 'boot-health.json').read_text())
+            self.assertTrue(report['success'])
+            self.assertEqual(0, report['recovery_count'])
+            self.assertEqual(2, len(report['process_dump_interruptions']))
+            for item in report['process_dump_interruptions']:
+                self.assertEqual(len(self.partial), item['stdout_bytes'])
+                self.assertEqual(self.partial, (out / (item['evidence'] + '.stdout.txt')).read_bytes())
+                self.assertEqual(b'', (out / (item['evidence'] + '.stderr.txt')).read_bytes())
+            self.assertEqual(processes(), (out / '03-processes.stdout.txt').read_text())
+        rows = report['observations']
+        self.assertEqual(2, rows[3]['process_rereads'])
+        self.assertEqual(fake.reads - 2, len(rows))
+        # The final two observations surround logcat preparation.
+        self.assertGreaterEqual(rows[-3]['observed_monotonic'] - rows[3]['observed_monotonic'], 5)
+        self.assertEqual(3, fake.calls.count(['adb', 'devices']))
+        self.assertFalse(any('force-stop' in c or 'start' in c for c in fake.calls))
+
+    def test_reread_budget_is_gate_wide_and_exhaustion_fails(self):
+        for attempts in ((1, 2, 3), (1, 3, 5)):
+            fake = self.interrupt(FakeAdb(), attempts)
+            report = self.exercise(fake, True)
+            self.assertIn('processes (255)', report['error'])
+            self.assertEqual(attempts[-1], fake.reads)
+            self.assertEqual(2, len(report['process_dump_interruptions']))
+            self.assertNotIn('logcat_clear_verified', report)
+
+    def test_other_errors_and_partial_evidence_of_failure_are_not_retried(self):
+        for failure in (dict(rc=0), dict(rc=1), dict(rc=None), dict(kind='windows'),
+                        dict(stdout=b''), dict(stdout=b'unknown'), dict(stderr=b'permission denied'),
+                        dict(stdout=processes().encode()), dict(stdout=self.partial + b'*** DUMP TIMEOUT ***'),
+                        dict(stdout=self.partial + b'\nRDPSYNC_BOOT_DUMP_processes_COMPLETE=255\n'),
+                        dict(stdout=self.partial + b'\nPermission denied\n'),
+                        dict(stdout=self.partial + b'Active instrumentation:'),
+                        dict(stdout=self.partial + b'mCrashing=true'),
+                        dict(stdout=self.partial + b'\n  *APP* UID 1 ProcessRecord{aaa 500:com.rdp.sync/u0a1}\n')):
+            with self.subTest(failure=failure):
+                fake = self.interrupt(FakeAdb(), **failure)
+                report = self.exercise(fake, True)
+                self.assertFalse(report['success'])
+                self.assertEqual(1, fake.reads)
+                self.assertFalse(report['process_dump_interruptions'])
+
+    def test_recheck_requires_same_sole_online_device(self):
+        for devices in ('emulator-5554\toffline', 'emulator-5556\tdevice',
+                        'emulator-5554\tdevice\nphysical\tdevice'):
+            fake = self.interrupt(FakeAdb())
+            original = fake.run
+            def changed(args, **kwargs):
+                if args == ['adb', 'devices'] and fake.reads:
+                    return subprocess.CompletedProcess(args, 0, ('List of devices attached\n' + devices + '\n').encode(), b'')
+                return original(args, **kwargs)
+            fake.run = changed
+            report = self.exercise(fake, True)
+            self.assertIn('emulator', report['error'])
+            self.assertEqual(1, fake.reads)
+
+    def test_deadline_during_wait_does_not_allow_another_read(self):
+        fake = self.interrupt(FakeAdb())
+        with tempfile.TemporaryDirectory() as root:
+            gate = Gate(root, fake.run, lambda: fake.clock, fake.sleep)
+            fake.clock = gate.deadline - .25
+            with self.assertRaises(TimeoutError):
+                gate.snapshot(HOME)
+        self.assertEqual(gate.deadline, fake.clock)
+        self.assertEqual(1, len(fake.calls))
+
+    def test_interruption_after_logcat_clear_never_replays_clear_or_masks_systemui_error(self):
+        attempts = set()
+        fake = self.interrupt(FakeAdb(), attempts)
+        original = fake.run
+        def changed(args, **kwargs):
+            if args[-2:] == ['logcat', '-c']:
+                fake.error = 'systemui'
+                attempts.add(fake.reads + 1)
+            return original(args, **kwargs)
+        fake.run = changed
+        report = self.exercise(fake, True)
+        self.assertIn('Active error outside', report['error'])
+        self.assertEqual(1, len(report['process_dump_interruptions']))
+        self.assertEqual(1, sum(c[-2:] == ['logcat', '-c'] for c in fake.calls))
+        self.assertNotIn('logcat_clear_verified', report)
+
+
 class StartupReadinessTests(unittest.TestCase):
     exercise = PolicyTests.exercise
 
