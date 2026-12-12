@@ -36,7 +36,12 @@ class CrossClientLoopbackTest {
     @get:Rule val tmp = TemporaryFolder()
 
     @Test(timeout = 90_000)
-    fun androidWindowsAndroid() {
+    fun androidWindowsAndroid() = roundTrip(deviceTags = true)
+
+    @Test(timeout = 90_000)
+    fun androidWindowsAndroidWithoutPasswordFileETags() = roundTrip(deviceTags = false)
+
+    private fun roundTrip(deviceTags: Boolean) {
         val dll = System.getenv("RDPSYNC_PROTOCOL_PROBE")
         if (System.getenv("GITHUB_WORKFLOW") == "Android CI") check(!dll.isNullOrBlank())
         assumeTrue("Build RdpSync.ProtocolProbe to run both clients", !dll.isNullOrBlank())
@@ -63,7 +68,7 @@ class CrossClientLoopbackTest {
             }
             setShellFactory { AndroidSshPtyLoopbackTest.FixtureShell(opened, resized, receipt) }
         }
-        val fixture = Dav(secret)
+        val fixture = Dav(secret, deviceTags)
         val web = MockWebServer().apply {
             dispatcher = fixture
             start(InetAddress.getByName("127.0.0.1"), 0)
@@ -157,6 +162,13 @@ class CrossClientLoopbackTest {
                 dav.saveDevices(SshDeviceDocument(staleDevices.profiles, staleDevices.passwords), staleDevices)
             }
             assertEquals(2, fixture.deviceWrites)
+            if (!deviceTags) {
+                // A stale Android upload was stopped before PUT, even though only the password changed.
+                assertEquals(2, fixture.deviceAttempts)
+                val latest = dav.loadDevices()
+                dav.saveDevices(SshDeviceDocument(latest.profiles, latest.passwords), latest)
+                assertEquals(3, fixture.deviceWrites)
+            }
             val rdp = SyncManager.parseDevices(WebDavSyncService.syncFromCloud(url, "fixture", secret).getOrThrow(), false)
             assertEquals(listOf("First", "Windows 远程"), rdp.map { it.name })
             assertTrue(rdp.all { it.password.isEmpty() && !it.passwordProvided })
@@ -177,11 +189,12 @@ class CrossClientLoopbackTest {
         }
     }
 
-    private class Dav(private val secret: String) : Dispatcher() {
+    private class Dav(private val secret: String, private val deviceTags: Boolean) : Dispatcher() {
         private val auth = Credentials.basic("fixture", secret)
         private var rdp: String? = null
         private var ssh: String? = null
         private var devices: String? = null
+        @Volatile var deviceAttempts = 0
         @Volatile var deviceWrites = 0
         @Volatile var sshWrites = 0
         @Volatile var rdpWrites = 0
@@ -197,11 +210,12 @@ class CrossClientLoopbackTest {
                 val version = "\"devices-$deviceWrites\""
                 if (request.method == "GET") {
                     val payload = devices ?: return response(404)
-                    return response(200).setHeader("ETag", version).setBody(payload)
+                    return response(200).setBody(payload).apply { if (deviceTags) setHeader("ETag", version) }
                 }
                 if (request.method != "PUT") return response(405)
+                deviceAttempts++
                 val valid = if (devices == null) request.getHeader("If-None-Match") == "*"
-                    else request.getHeader("If-Match") == version
+                    else request.getHeader("If-Match") == (if (deviceTags) version else "*")
                 if (!valid) return response(412)
                 val data = request.body.readUtf8()
                 if (secret in data || "privateKey" in data || "fingerprint" in data) return response(400)

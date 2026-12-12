@@ -94,7 +94,7 @@ class SshManualSyncTest {
         assertEquals(1, conflict.conflicts)
     }
 
-    @Test fun noStrongTagIsExplicitAndMissingPriorEmptyFileIsAConflict() {
+    @Test fun noComparisonBasisPreventsUpdateAndMissingPriorEmptyFileIsAConflict() {
         val local = SshLocalSyncState().withProfiles(listOf(row))
         assertThrows(SshDavReadOnly::class.java) { prepareSshManualSync(local, scope, remote(listOf(row), tag = null)) }
         val previousEmpty = SshLocalSyncState(ancestors = mapOf(scope to emptyList()))

@@ -11,10 +11,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.Buffer
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class SshDavConflict : IOException("The SSH profiles changed in WebDAV; reload before saving.")
-class SshDavReadOnly : IOException("The WebDAV server did not provide a strong ETag; profiles cannot be overwritten safely.")
+class SshDavReadOnly : IOException("Could not verify the SSH WebDAV file version. No upload was attempted.")
 class SshDavFailure internal constructor() : IOException("SSH profile sync failed")
 
 class SshDavSnapshot internal constructor(
@@ -23,8 +24,9 @@ class SshDavSnapshot internal constructor(
     internal val missing: Boolean,
     internal val strongTag: String?,
     internal val passwords: Map<String, String> = emptyMap(),
+    internal val bodyHash: ByteArray? = null,
 ) {
-    val canUpdate get() = missing || strongTag != null
+    val canUpdate get() = missing || strongTag != null || bodyHash != null
 }
 
 /** Shared by the network request and user confirmation so a confirmed URL cannot drift. */
@@ -72,12 +74,19 @@ class SshProfileDav(baseUrl: String, davUsername: String, davPassword: String) {
             }
             if (buffer.size > limit) throw SshDavFailure()
             val bytes = buffer.readByteArray()
-            val payload = try { bytes.decodeToString(throwOnInvalidSequence = true) } finally { bytes.fill(0) }
-            val tag = res.headers.values("ETag").singleOrNull()?.takeIf(::isStrong)
-            if (devices) {
-                val document = SshDeviceDocument.decode(payload)
-                SshDavSnapshot(document.profiles, owner, false, tag, document.passwords)
-            } else SshDavSnapshot(SshProfileCodec.decode(payload), owner, false, tag)
+            try {
+                val tags = res.headers.values("ETag")
+                val raw = tags.singleOrNull()
+                val tag = raw?.takeIf(::isStrong)
+                val comparable = tags.isEmpty() || tag != null ||
+                    (raw != null && raw.startsWith("W/") && isStrong(raw.substring(2)))
+                val hash = if (comparable) MessageDigest.getInstance("SHA-256").digest(bytes) else null
+                val payload = bytes.decodeToString(throwOnInvalidSequence = true)
+                if (devices) {
+                    val document = SshDeviceDocument.decode(payload)
+                    SshDavSnapshot(document.profiles, owner, false, tag, document.passwords, hash)
+                } else SshDavSnapshot(SshProfileCodec.decode(payload), owner, false, tag, bodyHash = hash)
+            } finally { bytes.fill(0) }
         }
     }
 
@@ -91,8 +100,18 @@ class SshProfileDav(baseUrl: String, davUsername: String, davPassword: String) {
         val owner = if (devices) deviceScope else scope
         if (from.scope !== owner || !from.canUpdate) throw SshDavReadOnly()
         val req = request(devices).put(encode().toRequestBody(media))
-        if (from.missing) req.header("If-None-Match", "*")
-        else req.header("If-Match", from.strongTag ?: throw SshDavReadOnly())
+        when {
+            from.missing -> req.header("If-None-Match", "*")
+            from.strongTag != null -> req.header("If-Match", from.strongTag)
+            else -> {
+                // Compare the entire original file, including password-only changes. A wildcard
+                // checks existence but cannot guard against edits between this GET and PUT.
+                val current = try { download(devices) } catch (_: SshDavFailure) { throw SshDavReadOnly() }
+                if (current.missing || current.bodyHash == null || from.bodyHash == null ||
+                    !MessageDigest.isEqual(from.bodyHash, current.bodyHash)) throw SshDavConflict()
+                req.header("If-Match", current.strongTag ?: "*")
+            }
+        }
         client.newCall(req.build()).execute().use { response ->
             when (response.code) {
                 200, 201, 204 -> Unit

@@ -55,11 +55,64 @@ public sealed class SshProfileDavTests
     }
 
     [TestMethod]
-    public async Task WeakAbsentInvalidAndMultipleTagsNeverPermitAnOverwrite()
+    public async Task MissingAndWeakTagsRequireASecondReadAndPreferAFreshStrongTag()
+    {
+        foreach (var (initial, latest, expected) in new[] {
+            (Present(), Present(), "*"),
+            (Present("W/\"v1\""), Present("W/\"v2\""), "*"),
+            (Present(), Present("\"new\""), "\"new\"")
+        })
+        {
+            using var fake = new FakeHttp(initial, latest, new HttpResponseMessage(HttpStatusCode.NoContent));
+            using var client = new HttpClient(fake);
+            var dav = new SshProfileDav(Collection, "fixture", "fake", client);
+            var existing = await dav.DownloadAsync();
+            Assert.IsTrue(existing.CanUpdate);
+            await dav.UploadAsync(existing, Rows);
+            Assert.AreEqual(3, fake.Requests.Count);
+            Assert.AreEqual((HttpMethod.Get, Target, "", "", "Basic"), fake.Requests[0]);
+            Assert.AreEqual(fake.Requests[0], fake.Requests[1]);
+            Assert.AreEqual((HttpMethod.Put, Target, expected, "", "Basic"), fake.Requests[2]);
+        }
+    }
+
+    [TestMethod]
+    public async Task ChangedMissingAndInvalidSecondReadsNeverOverwrite()
+    {
+        foreach (var latest in new[] {
+            new HttpResponseMessage(HttpStatusCode.NotFound),
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(SshProfileCodec.Encode(Rows) + "\n") },
+            Present("invalid")
+        })
+        {
+            using var fake = new FakeHttp(Present("W/\"v1\""), latest);
+            using var client = new HttpClient(fake);
+            var dav = new SshProfileDav(Collection, "fixture", "fake", client);
+            var existing = await dav.DownloadAsync();
+            var error = await Assert.ThrowsExceptionAsync<WebDavSyncException>(() => dav.UploadAsync(existing, Rows));
+            Assert.AreEqual(412, error.StatusCode);
+            Assert.AreEqual(2, fake.Requests.Count);
+            Assert.AreEqual((HttpMethod.Get, Target, "", "", "Basic"), fake.Requests[1]);
+        }
+    }
+
+    [TestMethod]
+    public async Task UnavailableRecheckIsNotAnUncertainWrite()
+    {
+        using var fake = new FakeHttp(Present(), new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        using var client = new HttpClient(fake);
+        var dav = new SshProfileDav(Collection, "fixture", "fake", client);
+        var existing = await dav.DownloadAsync();
+        await Assert.ThrowsExceptionAsync<SshDavRecheckFailed>(() => dav.UploadAsync(existing, Rows));
+        Assert.AreEqual(2, fake.Requests.Count);
+        Assert.AreEqual((HttpMethod.Get, Target, "", "", "Basic"), fake.Requests[1]);
+    }
+
+    [TestMethod]
+    public async Task InvalidAndMultipleTagsNeverPermitAnOverwrite()
     {
         foreach (var tags in new[] {
-            Array.Empty<string>(),
-            new[] {"W/\"v1\""},
+            new[] {"W/broken"},
             new[] {"*"},
             new[] {"\"tag with space\""},
             new[] {"\"a\"", "\"b\""},
@@ -158,6 +211,8 @@ public sealed class SshProfileDavTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (request.Method == HttpMethod.Get)
+                Assert.IsTrue(request.Headers.CacheControl is { NoCache: true, NoStore: true });
             Requests.Add((request.Method, request.RequestUri!.AbsoluteUri,
                 request.Headers.NonValidated.TryGetValues("If-Match", out var ifMatch) ? ifMatch.ToString() : "",
                 request.Headers.NonValidated.TryGetValues("If-None-Match", out var ifNoneMatch) ? ifNoneMatch.ToString() : "",

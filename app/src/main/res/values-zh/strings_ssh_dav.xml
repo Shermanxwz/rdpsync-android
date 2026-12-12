@@ -5,7 +5,7 @@
     <string name="ssh_dav_settings_changed">WebDAV 设置已变更或锁定。请重新核对目标，或在设置中解锁。</string>
     <string name="ssh_dav_conflict">SSH 同步发现两端同时修改，或远端文件已消失。请核对两端副本后再试。</string>
     <string name="ssh_dav_identity">同一 SSH 主机 ID 对应不同地址、端口或用户。为保护本机凭据，已停止同步。</string>
-    <string name="ssh_dav_no_etag">WebDAV 未提供强 ETag，未尝试更新。</string>
+    <string name="ssh_dav_no_etag">无法核实 WebDAV 文件版本，未上传。请重新同步。</string>
     <string name="ssh_dav_uncertain">远端写入可能已完成，但未能核实。请先检查 WebDAV，再决定是否重试。</string>
     <string name="ssh_dav_failed">SSH 同步失败，请检查 WebDAV 设置。</string>
     <string name="ssh_dav_password_file">主机资料和密码 · rdpsync_ssh_devices.json</string>

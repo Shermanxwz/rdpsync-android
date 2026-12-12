@@ -98,7 +98,7 @@ internal sealed partial class SshProfileSyncCoordinator
         var upload = mode != SshSyncMode.Download &&
             (combined.Encode() != remote.Encode() || !snapshot.Exists && combined.Profiles.Count > 0);
         if (upload && !snapshot.CanUpdate)
-            throw new WebDavSyncException("WebDAV 未提供强 ETag，未覆盖 SSH 含密码文件。");
+            throw new WebDavSyncException("SSH WebDAV 文件版本信息无效，请重新同步。");
         ct.ThrowIfCancellationRequested();
         if (upload)
         {

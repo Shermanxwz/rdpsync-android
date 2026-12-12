@@ -148,7 +148,7 @@ internal partial class SshProfilesWindow : Window
         Username.Text = row?.Username ?? "";
         LoginPassword.Clear();
         PasswordHint.Text = row != null && Login(row).Exists
-            ? "已保存凭据，留空保留" : "登录密码（选填）";
+            ? "登录密码（留空沿用已保存的凭据）" : "登录密码（选填）";
         GroupInput.Text = row?.Group ?? "";
         Tags.Text = row == null ? "" : string.Join(", ", row.Tags);
         Address.IsReadOnly = Port.IsReadOnly = Username.IsReadOnly = row != null;
@@ -387,6 +387,7 @@ internal partial class SshProfilesWindow : Window
                 SshProfileSyncWriteUncertain => "远端可能已更新。请核实后手动同步，不会自动重试。",
                 SshHostTrustException or System.Security.Cryptography.CryptographicException =>
                     "无法解锁已保存的 SSH 凭据，请核对主机指纹或重新保存凭据。",
+                SshDavRecheckFailed e => e.Message,
                 WebDavSyncException e => e.Message,
                 _ => "同步未完成。请检查网络、WebDAV 权限和资料格式。"
             };

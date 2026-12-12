@@ -48,7 +48,7 @@ class SshPasswordSyncTest {
         assertEquals("https://example.invalid/path/rdpsync_ssh_profiles.json", target.fileUrl)
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(404))
-            server.enqueue(MockResponse().setBody(doc().encode()).setHeader("ETag", "W/\"v1\""))
+            server.enqueue(MockResponse().setBody(doc().encode()).setHeader("ETag", "W/broken"))
             val dav = SshProfileDav(server.url("/path/").toString(), "test", "fixture")
             val meta = dav.load()
             assertThrows(SshDavReadOnly::class.java) { dav.saveDevices(doc(), meta) }
@@ -58,6 +58,34 @@ class SshPasswordSyncTest {
             assertEquals(2, server.requestCount)
             assertEquals("/path/rdpsync_ssh_profiles.json", server.takeRequest().path)
             assertEquals("/path/rdpsync_ssh_devices.json", server.takeRequest().path)
+        }
+    }
+
+    @Test fun repeatPasswordUploadRechecksTheExactDeviceFileIncludingPasswordOnlyEdits() {
+        for (changed in listOf(false, true)) MockWebServer().use { server ->
+            val original = doc().encode()
+            val recheck = if (changed) doc(password = "changed-on-peer").encode() else original
+            server.enqueue(MockResponse().setBody(original))
+            server.enqueue(MockResponse().setBody(recheck))
+            server.enqueue(MockResponse().setResponseCode(204))
+            val dav = SshProfileDav(server.url("/").toString(), "test", "fixture")
+            val snapshot = dav.loadDevices()
+            val local = doc(password = "changed-here")
+            if (changed) assertThrows(SshDavConflict::class.java) { dav.saveDevices(local, snapshot) }
+            else dav.saveDevices(local, snapshot)
+            assertEquals(if (changed) 2 else 3, server.requestCount)
+            repeat(2) {
+                val read = server.takeRequest()
+                assertEquals("GET", read.method)
+                assertEquals("/rdpsync_ssh_devices.json", read.path)
+            }
+            if (!changed) {
+                val write = server.takeRequest()
+                assertEquals("PUT", write.method)
+                assertEquals("/rdpsync_ssh_devices.json", write.path)
+                assertEquals("*", write.getHeader("If-Match"))
+                assertTrue(write.body.readUtf8() == local.encode())
+            }
         }
     }
 

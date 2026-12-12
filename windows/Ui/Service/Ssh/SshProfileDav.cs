@@ -14,6 +14,11 @@ using _1RM.Service.Sync;
 
 namespace _1RM.Service.Ssh;
 
+internal sealed class SshDavRecheckFailed : InvalidOperationException
+{
+    internal SshDavRecheckFailed() : base("无法核实 WebDAV 文件版本，未上传。请重新同步。") { }
+}
+
 /// <summary>Conditional transport for separate SSH metadata and opt-in password documents. Merge policy belongs to its caller.</summary>
 internal sealed class SshProfileDav
 {
@@ -46,12 +51,13 @@ internal sealed class SshProfileDav
     internal sealed class Snapshot
     {
         internal Snapshot(object scope, bool exists, IReadOnlyList<SshProfileWire> profiles, string? tag,
-            IReadOnlyDictionary<string, string>? passwords = null)
+            IReadOnlyDictionary<string, string>? passwords = null, byte[]? bodyHash = null)
         {
             _scope = scope;
             Exists = exists;
             Profiles = Array.AsReadOnly(profiles.ToArray());
             Tag = tag;
+            BodyHash = bodyHash;
             Passwords = passwords ?? new Dictionary<string, string>();
         }
 
@@ -60,7 +66,8 @@ internal sealed class SshProfileDav
         internal bool Exists { get; }
         internal IReadOnlyList<SshProfileWire> Profiles { get; }
         internal IReadOnlyDictionary<string, string> Passwords { get; }
-        internal bool CanUpdate => !Exists || Tag is not null;
+        internal byte[]? BodyHash { get; }
+        internal bool CanUpdate => !Exists || Tag is not null || BodyHash is not null;
         internal string? Tag { get; }
     }
 
@@ -123,14 +130,15 @@ internal sealed class SshProfileDav
         if (response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentRange is not null)
             throw new WebDavSyncException("SSH WebDAV 返回了不支持的文件编码或分段响应。");
 
-        var tag = ReadStrongTag(response.Headers);
+        var (tag, comparable) = ReadTag(response.Headers);
         var body = await ReadBoundedAsync(response.Content, devices ? SshDeviceDocument.MaxBytes : MaxBodyBytes, timeout.Token).ConfigureAwait(false);
         try
         {
             var payload = StrictUtf8.GetString(body);
-            if (!devices) return new Snapshot(scope, true, SshProfileCodec.Decode(payload), tag);
+            var hash = comparable ? SHA256.HashData(body) : null;
+            if (!devices) return new Snapshot(scope, true, SshProfileCodec.Decode(payload), tag, bodyHash: hash);
             var doc = SshDeviceDocument.Decode(payload);
-            return new Snapshot(scope, true, doc.Profiles, tag, doc.Passwords);
+            return new Snapshot(scope, true, doc.Profiles, tag, doc.Passwords, hash);
         }
         catch (Exception e) when (e is DecoderFallbackException or FormatException)
         {
@@ -151,7 +159,7 @@ internal sealed class SshProfileDav
         if (!snapshot.BelongsTo(devices ? _deviceScope : _scope))
             throw new WebDavSyncException("SSH WebDAV 快照不属于此目标；请重新下载。");
         if (!snapshot.CanUpdate)
-            throw new WebDavSyncException("SSH WebDAV 未提供强 ETag，已阻止覆盖现有文件。");
+            throw new WebDavSyncException("SSH WebDAV 文件版本信息无效，请重新同步。");
 
         byte[] payload;
         try
@@ -172,7 +180,24 @@ internal sealed class SshProfileDav
         request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
         if (snapshot.Exists)
         {
-            if (!request.Headers.TryAddWithoutValidation("If-Match", snapshot.Tag!))
+            var tag = snapshot.Tag;
+            if (tag is null)
+            {
+                // Include password-only changes in the comparison. The wildcard only checks
+                // existence, so another client could still edit between the GET and PUT.
+                Snapshot current;
+                try { current = await DownloadAsync(devices, ct).ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or HttpRequestException or WebDavSyncException or OperationCanceledException)
+                {
+                    // This request was a GET. Do not report an uncertain write to the caller.
+                    throw new SshDavRecheckFailed();
+                }
+                if (!current.Exists || current.BodyHash is null || snapshot.BodyHash is null ||
+                    !CryptographicOperations.FixedTimeEquals(snapshot.BodyHash, current.BodyHash))
+                    throw new WebDavSyncException("SSH WebDAV 文件已变更，请重新同步。", 412);
+                tag = current.Tag ?? "*";
+            }
+            if (!request.Headers.TryAddWithoutValidation("If-Match", tag))
                 throw new WebDavSyncException("SSH WebDAV 无法写入条件请求头。");
         }
         else
@@ -196,16 +221,19 @@ internal sealed class SshProfileDav
     private HttpRequestMessage NewRequest(HttpMethod method, bool devices) =>
         new(method, devices ? _deviceTarget : _target) { Headers = { Authorization = _authorization } };
 
-    private static string? ReadStrongTag(HttpResponseHeaders headers)
+    private static (string? StrongTag, bool Comparable) ReadTag(HttpResponseHeaders headers)
     {
-        if (!headers.NonValidated.TryGetValues("ETag", out var values) || values.Count != 1) return null;
+        if (!headers.NonValidated.TryGetValues("ETag", out var values)) return (null, true);
+        if (values.Count != 1) return (null, false);
         var raw = values.ToString();
+        var weak = raw.StartsWith("W/", StringComparison.Ordinal);
+        if (weak) raw = raw[2..];
         if (raw.Length is < 2 or > 130 || raw[0] != '"' || raw[^1] != '"')
-            return null;
+            return (null, false);
         // RFC ASCII etagc: ! or # through ~. No whitespace, embedded quotes, or obs-text.
         foreach (var c in raw.AsSpan(1, raw.Length - 2))
-            if (c < '!' || c > '~' || c == '"') return null;
-        return raw;
+            if (c < '!' || c > '~' || c == '"') return (null, false);
+        return (weak ? null : raw, true);
     }
 
     private static async Task<byte[]> ReadBoundedAsync(HttpContent content, int limit, CancellationToken ct)

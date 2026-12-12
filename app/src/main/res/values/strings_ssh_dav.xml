@@ -5,7 +5,7 @@
     <string name="ssh_dav_settings_changed">WebDAV settings changed or are locked. Review the destination again or unlock Settings.</string>
     <string name="ssh_dav_conflict">Sync found concurrent changes or the remote file disappeared. Compare the two copies before retrying.</string>
     <string name="ssh_dav_identity">A saved SSH host ID points to a different address, port or user. Sync stopped to protect local credentials.</string>
-    <string name="ssh_dav_no_etag">The WebDAV server provided no strong ETag. No update was attempted.</string>
+    <string name="ssh_dav_no_etag">Could not verify the WebDAV file version. No upload was attempted.</string>
     <string name="ssh_dav_uncertain">The remote write may have completed but could not be verified. Check WebDAV before retrying.</string>
     <string name="ssh_dav_failed">Could not sync SSH hosts. Check your WebDAV settings.</string>
     <string name="ssh_dav_password_file">SSH profiles and passwords · rdpsync_ssh_devices.json</string>

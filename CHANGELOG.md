@@ -7,6 +7,7 @@
 - Trust a new SSH host in one click on either platform. Show both fingerprints when a key changes and resume the connection after approval.
 - Save or update SSH login passwords directly in the Windows and Android host editors. The Windows login prompt can also save a local connection card to the SSH catalog after successful sign-in.
 - Optionally transfer SSH profiles and login passwords in a separate plaintext WebDAV file, `rdpsync_ssh_devices.json`. Choose merge, upload or download. Private keys, passphrases and host trust stay on the device.
+- Update existing SSH files on WebDAV servers with weak or missing ETags. Both clients read the file again before writing and stop if any bytes changed.
 - Test a password round trip using both client implementations against a disposable SSH and WebDAV service.
 
 ## 1.5.0

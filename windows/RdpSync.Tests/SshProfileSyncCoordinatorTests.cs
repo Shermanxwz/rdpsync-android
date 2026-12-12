@@ -152,13 +152,13 @@ public sealed class SshProfileSyncCoordinatorTests
     }
 
     [TestMethod]
-    public async Task UnknownWeakRemoteCannotBeOverwrittenAndMissingUsesCreateOnly()
+    public async Task DisappearingWeakRemoteStopsMergeAndFreshMissingReadUsesCreateOnly()
     {
         using var sandbox = new LocalFixture();
         using var fake = new FakeDav((_, step) => step switch
         {
             1 => Document("W/\"weak\"", Row(Id2, "peer")),
-            2 => new HttpResponseMessage(HttpStatusCode.NotFound),
+            2 or 3 => new HttpResponseMessage(HttpStatusCode.NotFound),
             _ => new HttpResponseMessage(HttpStatusCode.Created)
         });
         using var client = new HttpClient(fake);
@@ -167,9 +167,10 @@ public sealed class SshProfileSyncCoordinatorTests
         var before = sandbox.ReadRawState();
         await Assert.ThrowsExceptionAsync<WebDavSyncException>(() => current.ReconcileAsync());
         Assert.AreEqual(before, sandbox.ReadRawState());
-        Assert.AreEqual(1, fake.Requests.Count);
+        Assert.AreEqual(2, fake.Requests.Count);
+        Assert.AreEqual(HttpMethod.Get, fake.Requests[1].Method);
         await current.ReconcileAsync();
-        Assert.AreEqual(new Req(HttpMethod.Put, "", "*"), fake.Requests[2]);
+        Assert.AreEqual(new Req(HttpMethod.Put, "", "*"), fake.Requests[3]);
     }
 
     [TestMethod]

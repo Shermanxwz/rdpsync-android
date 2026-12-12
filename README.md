@@ -29,6 +29,8 @@ RdpSync manages remote desktop connections, SSH terminals and read-only SFTP bro
 
 SSH **Upload** replaces the selected file. **Download** updates matching IDs and keeps local-only hosts and saved private keys. Metadata **Merge** reconciles changes against the last common copy. Password **Merge** combines both lists, prefers local values and fills missing passwords. To remove a password from WebDAV, clear it locally and upload the intended list. A merge can restore a password still present on the server.
 
+On WebDAV servers with weak or missing ETags, both SSH clients recheck the entire file before uploading. Sync one device at a time because the server can still accept a change between that check and the upload.
+
 HTTPS protects data in transit. The server and its backups can read these files. Changing modes leaves old files in place. Keep secrets out of names, groups and tags.
 
 [![Android](https://img.shields.io/badge/Android-8.0%2B-green)](https://developer.android.com)
@@ -39,7 +41,7 @@ HTTPS protects data in transit. The server and its backups can read these files.
 
 ## Android 1.4.0 highlights
 
-The latest official release is **RDPsync v1.4.0** (`com.rdp.sync`, `versionCode = 22`, `versionName = "1.4.0"`), shipping verified 16 KiB ELF page-aligned `arm64-v8a` APKs signed with the persistent `RDPsync Official` V1+V2+V3 certificate for in-place upgrades from builds with the same signing identity.
+Version 1.4.0 introduced the following Android features. For SSH login password sync, install version 1.5.1 or later on both devices.
 
 - **Ubuntu GNOME Virtual Display & Safe GDM Handover**: Allows verified same-endpoint, same-pinned-certificate GNOME Remote Login (`gnome-remote-desktop` GDM → user Wayland session) redirection while strictly rejecting cross-endpoint, port-changed, gateway, legacy, or changed-certificate handovers. Sends real `ORIENTATION_PORTRAIT` / `ORIENTATION_LANDSCAPE` hints in initial profiles and `MS-RDPEDISP` `SendMonitorLayout` requests, and automatically clears stale `ResizeCoordinator` `failedTarget` state when the server confirms a new framebuffer size.
 - **Linux Touch, Drag & Gesture Pipeline**: Adds zero-wait double-tap-and-drag left-button latch in both Trackpad/Pointer and Direct-Touch modes (eliminating the 500ms long-press wait) with haptic confirmation, density-normalized wheel scrolling across 160–560dpi screens, and 2-finger tap right-click in Direct-Touch mode.
@@ -171,7 +173,7 @@ For more detail, see [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 ### Download
 
-Get the latest `RDPsync-v1.4.0-arm64-v8a.apk` (`com.rdp.sync`, `versionCode 22`) from the project's [GitHub Releases](https://github.com/Shermanxwz/rdpsync/releases) page.
+Choose the signed Android APK (`com.rdp.sync`) and the Windows x64 portable ZIP from [GitHub Releases](https://github.com/Shermanxwz/rdpsync/releases). Check the version on each download before using SSH password sync.
 
 - Minimum Android version: Android 8.0, API 26
 - Packaged ABI target: `arm64-v8a` (16 KiB ELF page-aligned)
@@ -181,8 +183,6 @@ Get the latest `RDPsync-v1.4.0-arm64-v8a.apk` (`com.rdp.sync`, `versionCode 22`)
 ```bash
 git clone https://github.com/Shermanxwz/rdpsync.git
 cd rdpsync
-git fetch origin pull/11/head
-git switch --detach FETCH_HEAD
 
 export ANDROID_HOME=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk-21

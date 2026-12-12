@@ -90,12 +90,30 @@ public sealed class SshPasswordSyncTests
         server.Version++;
         var conflict = await Assert.ThrowsExceptionAsync<WebDavSyncException>(() => dav.UploadDevicesAsync(stale, document));
         Assert.AreEqual(412, conflict.StatusCode);
-        server.WeakTag = true;
-        var readOnly = await dav.DownloadDevicesAsync();
-        Assert.IsFalse(readOnly.CanUpdate);
-        await Assert.ThrowsExceptionAsync<WebDavSyncException>(() => dav.UploadDevicesAsync(readOnly, document));
         Assert.AreEqual(1, server.Writes);
         Assert.AreEqual(2, server.Attempts);
+    }
+
+    [TestMethod]
+    public async Task RecheckIncludesPasswordOnlyEditsBeforeAWeakTagWrite()
+    {
+        var row = Row();
+        using var server = new SshPasswordDavFixture { WeakTag = true, Data = Document(row, "initial").Encode() };
+        using var client = new HttpClient(server);
+        var dav = new SshProfileDav(SshPasswordDavFixture.Url, "test", "fixture", client);
+        var original = await dav.DownloadDevicesAsync();
+        var local = Document(row, "changed-here");
+        server.Data = Document(row, "changed-on-peer").Encode();
+        var error = await Assert.ThrowsExceptionAsync<WebDavSyncException>(() => dav.UploadDevicesAsync(original, local));
+        Assert.AreEqual(412, error.StatusCode);
+        Assert.AreEqual(2, server.Reads);
+        Assert.AreEqual(0, server.Attempts);
+
+        var fresh = await dav.DownloadDevicesAsync();
+        await dav.UploadDevicesAsync(fresh, local);
+        Assert.AreEqual(4, server.Reads);
+        Assert.AreEqual(1, server.Writes);
+        Assert.IsTrue(server.Data == local.Encode());
     }
 
     [TestMethod]
@@ -127,6 +145,7 @@ internal sealed class SshPasswordDavFixture : HttpMessageHandler
     internal const string Url = "https://example.invalid/ssh/";
     internal string? Data;
     internal int Version;
+    internal int Reads;
     internal int Writes;
     internal int Attempts;
     internal bool WeakTag;
@@ -139,6 +158,7 @@ internal sealed class SshPasswordDavFixture : HttpMessageHandler
         string tag = $"\"{Version}\"";
         if (request.Method == HttpMethod.Get)
         {
+            Reads++;
             if (Data == null) return new HttpResponseMessage(HttpStatusCode.NotFound);
             var result = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Data) };
             result.Headers.TryAddWithoutValidation("ETag", WeakTag ? "W/" + tag : tag);
@@ -146,7 +166,7 @@ internal sealed class SshPasswordDavFixture : HttpMessageHandler
         }
         Assert.AreEqual(HttpMethod.Put, request.Method);
         Attempts++;
-        if (Data == null ? request.Headers.IfNoneMatch.ToString() != "*" : request.Headers.IfMatch.ToString() != tag)
+        if (Data == null ? request.Headers.IfNoneMatch.ToString() != "*" : request.Headers.IfMatch.ToString() != (WeakTag ? "*" : tag))
             return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
         Data = await request.Content!.ReadAsStringAsync(ct);
         Version++;

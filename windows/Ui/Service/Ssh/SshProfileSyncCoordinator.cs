@@ -124,7 +124,7 @@ internal sealed partial class SshProfileSyncCoordinator
         var mustUpload = mode != SshSyncMode.Download &&
             !StringComparer.Ordinal.Equals(SshProfileCodec.Encode(merged), SshProfileCodec.Encode(cloud));
         if (mustUpload && !remote.CanUpdate)
-            throw new WebDavSyncException("SSH WebDAV did not provide a strong ETag. No sync write was made.");
+            throw new WebDavSyncException("Invalid SSH WebDAV file version. Sync again to reload the file.");
 
         // Local-only rows retained on download have not been uploaded yet.
         var known = remote.Exists || mustUpload;
